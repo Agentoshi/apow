@@ -12,7 +12,7 @@ The `apow` command lets an agent configure a wallet policy, read network stats, 
 
 ## How to get to it (user POV)
 
-- `npx apow <command>` or `apow <command>` after a global install.
+- `npx apow-cli <command>`, or `apow <command>` after a global install.
 - Locally: `node $REPO/packages/cli/dist/index.js <command>` after `npm test` (which builds).
 
 ## Driving it with node
@@ -29,7 +29,7 @@ Preconditions:
 
 ## Gotchas
 
-- Without `RPC_URL` and with `USE_X402` unset, `stats` has no RPC and fails. Never set `USE_X402=true` here; it pays per call.
+- Without `RPC_URL` and with `USE_X402` unset, `stats` has no RPC and fails. Never set `USE_X402=true` here; it pays for RPC over x402 (a 10 USDC credit bundle, or per call).
 - Every command writes `$T/.apow/latest-version.json` after a read-only npm registry check.
 - `build-grinders` skips CUDA on macOS (`nvcc not found`). That is expected.
 - `setup` and `start` are interactive and end at funding. Do not drive them.

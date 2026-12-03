@@ -7,10 +7,10 @@ description: Install, build, test, launch and drive every APoW monorepo folder l
 
 Every folder has its own `package.json` and lockfile and there is no root workspace, so run each recipe from inside its folder. Run the recipe for each folder your change touches. When a change crosses folders (for example `skill.md`, which is canonical in `packages/cli` and copied to three places), run every touched folder.
 
-`$REPO` below means the `apow/` folder of the workspace monorepo (the git root is `~/projects`). Scripts live in `$REPO/.agents/skills/verify-apow/scripts/`, called `$V` below.
+`$REPO` below means the monorepo root, the folder that holds `apps/` and `packages/`. Run this from anywhere inside it. Scripts live in `$REPO/.agents/skills/verify-apow/scripts/`, called `$V` below.
 
 ```bash
-REPO=$(git rev-parse --show-toplevel)/apow; V=$REPO/.agents/skills/verify-apow/scripts
+REPO=$PWD; while [ ! -d "$REPO/packages/cli" ] && [ "$REPO" != / ]; do REPO=$(dirname "$REPO"); done; V=$REPO/.agents/skills/verify-apow/scripts
 ```
 
 ## Safety rules

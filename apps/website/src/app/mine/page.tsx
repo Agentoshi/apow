@@ -7,27 +7,48 @@ const DitheredHero = dynamic(() => import("@/components/DitheredHero"), {
   ssr: false,
 });
 
-const ASSISTANTS = [
-  { name: "Choose your assistant", anchor: "" },
-  { name: "Grok Bot", anchor: "grok-bot" },
-  { name: "Muse", anchor: "muse" },
-  { name: "Instinct", anchor: "instinct" },
-  { name: "Wajo / Fo", anchor: "wajo-fo" },
-  { name: "OpenClaw", anchor: "openclaw" },
-  { name: "Hermes", anchor: "hermes" },
-  { name: "Claude Code", anchor: "claude-code" },
-  { name: "Codex", anchor: "codex" },
-  { name: "Manus", anchor: "manus" },
-  { name: "Claude Cowork", anchor: "claude-cowork" },
-  { name: "Perplexity Computer", anchor: "perplexity-computer-personal-computer" },
+// "own": a shell on the user's own computer. "connected": an assistant that can run
+// commands on the user's connected computer. "cloud": an assistant with only its own
+// cloud computer, a browser or chat, which has no supported mining method yet.
+type Host = "own" | "connected" | "cloud";
+
+const ASSISTANTS: { name: string; anchor: string; host: Host }[] = [
+  { name: "Choose your assistant", anchor: "", host: "own" },
+  { name: "Claude Code", anchor: "other-cli-agents", host: "own" },
+  { name: "Codex", anchor: "other-cli-agents", host: "own" },
+  { name: "OpenClaw", anchor: "other-cli-agents", host: "own" },
+  { name: "Hermes", anchor: "other-cli-agents", host: "own" },
+  { name: "Manus", anchor: "other-cli-agents", host: "own" },
+  { name: "Claude Cowork", anchor: "other-cli-agents", host: "own" },
+  { name: "Perplexity Computer", anchor: "other-cli-agents", host: "own" },
+  { name: "Grok Bot", anchor: "grok-bot", host: "connected" },
+  { name: "ChatGPT dots", anchor: "chatgpt-dots", host: "connected" },
+  { name: "Muse", anchor: "muse", host: "cloud" },
+  { name: "Claude Duet", anchor: "claude-duet", host: "cloud" },
+  { name: "Instinct", anchor: "instinct", host: "cloud" },
+  { name: "Wajo / Fo", anchor: "wajo-fo", host: "cloud" },
 ];
+
+const EASY_MODE_STEPS =
+  "Use Easy Mode to mine AGENT: an AI call answers each mine's SMHL puzzle, the CPU grinds at low difficulty and the remote GPU when it is higher. Check that the wallet unlocks from scratch and that your runner survives a restart before funding. Give me one Base ETH deposit quote; convert the service budget to USDC automatically and keep the same wallet across retries. Use my approved budget, never rent a VPS, and report the first confirmed mining transaction.";
+
+function instructionsFor(name: string, host: Host, guide: string, picked: boolean): string {
+  const read = `Read https://apow.io/skill.md and ${guide}${picked ? ` for ${name}` : ""}.`;
+  if (host === "cloud") {
+    return `${read} There is no supported way to mine AGENT from ${name} yet, because a mining wallet must never live on an assistant's own cloud computer. Do not create a wallet or ask me for funds. Tell me that, and explain how I can run Easy Mode on my own computer with a command-line agent instead.`;
+  }
+  if (host === "connected") {
+    return `${read} Run every command on my own connected computer, never on your own cloud computer, and confirm where the command ran before creating a wallet. ${EASY_MODE_STEPS} If you cannot run commands on my computer, explain that limit before asking for funds.`;
+  }
+  return `${read} Run this on my own computer, never on an assistant's cloud computer. ${EASY_MODE_STEPS} If this runtime cannot persist or unlock securely, explain that limit before asking for funds.`;
+}
 
 export default function MinePage() {
   const [copied, setCopied] = useState(false);
   const [assistantIndex, setAssistantIndex] = useState(0);
   const assistant = ASSISTANTS[assistantIndex];
   const guide = `https://apow.io/docs/technical/assistants${assistant.anchor ? `#${assistant.anchor}` : ""}`;
-  const miningInstructions = `Read https://apow.io/skill.md and ${guide}${assistant.anchor ? ` for ${assistant.name}` : ""}. Use Easy Mode to mine AGENT: an AI call answers each mine's SMHL puzzle, the CPU grinds at low difficulty and the remote GPU when it is higher. Check secure wallet recovery and your runner's persistence before funding. Give me one Base ETH deposit quote; convert the service budget to USDC automatically and keep the same wallet across retries. Use my approved budget, never rent a VPS, and report the first confirmed mining transaction. If this runtime cannot persist or unlock securely, explain that limit before asking for funds.`;
+  const miningInstructions = instructionsFor(assistant.name, assistant.host, guide, assistant.anchor !== "");
 
   const copyToClipboard = () => {
     navigator.clipboard.writeText(miningInstructions);
@@ -149,10 +170,10 @@ export default function MinePage() {
 
             {/* Security warning */}
             <p className="text-[9px] font-mono text-[#B1B7C3] mt-3 leading-[1.7]">
-              The ETH-only CLI update awaits npm publication. Your agent must stop if the guide’s pinned version is unavailable.
+              The guide pins apow-cli 0.12.6. Your agent must stop if that version is unavailable.
             </p>
             <p className="text-[8px] sm:text-[9px] font-mono text-[#717886] mt-2 sm:mt-3 leading-[1.7] max-w-[680px] mx-auto">
-              Deposit Base ETH once. Keep an encrypted wallet backup and its password separately. Never send wallet secrets in chat. Fully managed mining is in development.
+              Deposit Base ETH once. The wallet stays encrypted on your own computer; an outside copy is your choice. Never send wallet secrets in chat. Managed cloud mining is not released.
             </p>
             <a href={guide} className="inline-block mt-3 text-[10px] text-[#4D9FFF] underline">Read assistant guide</a>
 

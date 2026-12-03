@@ -120,7 +120,7 @@ const patterns: Array<{
     classify: () => ({
       category: "setup",
       userMessage: "Insufficient USDC for x402 GPU grinding",
-      recovery: "Send USDC to your wallet on Base, or set USE_X402_GRIND=false to disable remote grinding",
+      recovery: "Add Base ETH and rerun `apow start`, which converts what it needs to USDC, or set USE_X402_GRIND=false to grind locally",
     }),
   },
   {
@@ -144,7 +144,7 @@ const patterns: Array<{
     classify: () => ({
       category: "setup",
       userMessage: "Insufficient USDC for QuickNode x402 RPC",
-      recovery: "Send USDC to your wallet on Base, or set RPC_URL in .env to use your own RPC",
+      recovery: "Add Base ETH and rerun `apow start`, which converts what it needs to USDC, or set RPC_URL in .env to use your own RPC",
     }),
   },
   {
@@ -152,7 +152,7 @@ const patterns: Array<{
     classify: () => ({
       category: "transient",
       userMessage: "QuickNode x402 credit purchase failed — check USDC balance on Base",
-      recovery: "Send at least 2.00 USDC to your wallet on Base for x402 starting balance, or set RPC_URL in .env to use a custom RPC",
+      recovery: "Add Base ETH and rerun `apow start`, which converts what it needs to USDC, or set RPC_URL in .env to use a custom RPC",
     }),
   },
   {
@@ -172,19 +172,11 @@ const patterns: Array<{
     }),
   },
   {
-    test: (m) => m.includes("EADDRINUSE") && m.includes("8402"),
-    classify: () => ({
-      category: "setup",
-      userMessage: "The local x402 LLM service port 8402 is already in use",
-      recovery: "Set CLAWROUTER_PORT in .env to use a different port",
-    }),
-  },
-  {
     test: (m) => m.toLowerCase().includes("insufficient") && m.toLowerCase().includes("clawrouter"),
     classify: () => ({
       category: "setup",
-      userMessage: "Insufficient USDC for the x402 LLM payment",
-      recovery: "Send USDC to your wallet on Base",
+      userMessage: "Insufficient USDC for the x402 AI payment",
+      recovery: "Add Base ETH and rerun `apow start`, which converts what it needs to USDC",
     }),
   },
   {

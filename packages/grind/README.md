@@ -83,7 +83,7 @@ Useful endpoints:
 
 ```bash
 # Copy the CUDA source into the build context
-cp ../apow-cli/local/gpu/grinder-cuda.cu gpu/grinder-cuda.cu
+cp ../cli/local/gpu/grinder-cuda.cu gpu/grinder-cuda.cu
 
 # Build the Docker image
 cd gpu
@@ -200,7 +200,7 @@ The CLI automatically handles x402 payments — when the server returns 402, the
   "failed_grinds": 1,
   "avg_grind_time": 12.345,
   "avg_queue_time": 0.05,
-  "quoted_revenue_usd": 0.217,
+  "quoted_revenue_usd": 10.32,
   "price": "$0.240",
   "pricing": {
     "mode": "deterministic-per-request",

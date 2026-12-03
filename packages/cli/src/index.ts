@@ -428,7 +428,7 @@ async function setupWizard(options: SetupWizardOptions = {}): Promise<void> {
     values.ALLOW_LOCAL_FALLBACK_WITH_X402 = "false";
     ui.ok("RPC: Auto (Zero Config via QuickNode x402; wallet-paid in USDC)");
     ui.ok("AI: Auto (BlockRun: free models first, x402 fallback; solves every SMHL)");
-    ui.ok("Grinder: Auto (Zero Config via RunPod x402; wallet-paid in USDC)");
+    ui.ok("Grinder: Auto (this CPU at low difficulty; x402 remote GPU above it, wallet-paid in USDC)");
     console.log(`  ${ui.dim("Easy mode is agent-first: no RPC key, no LLM key, no GPU rental setup.")}`);
     console.log(`  ${ui.dim(`Deposit Base ETH only. The CLI converts the service budget to USDC. Run: apow start${options.easyMode ? " --easy" : ""}`)}`);
   } else {
@@ -460,8 +460,8 @@ async function setupWizard(options: SetupWizardOptions = {}): Promise<void> {
     }
     console.log("");
 
-    // Step 3: LLM (for minting)
-    console.log(`  ${ui.bold(`Step 3/${totalSteps}: LLM (minting only)`)}`);
+    // Step 3: AI for the rig mint and every mine
+    console.log(`  ${ui.bold(`Step 3/${totalSteps}: AI (every mine)`)}`);
     console.log(`  ${ui.dim("An AI solves the SMHL challenge for the rig mint and for every mine.")}`);
     console.log(`  ${ui.dim("That AI answer is the agentic work in Agentic Proof of Work.")}`);
     console.log("");
@@ -705,7 +705,7 @@ async function main(): Promise<void> {
 
   program
     .command("setup")
-    .description("Agent-first setup wizard — choose Easy Mode (x402 for everything) or Advanced Mode")
+    .description("Agent-first setup wizard — choose Easy Mode (no keys, recommended) or Advanced Mode (your own GPU, RPC or AI)")
     .action(async () => {
       await setupWizard();
     });
@@ -745,7 +745,7 @@ async function main(): Promise<void> {
 
   program
     .command("mint")
-    .description("Mint a new miner NFT (Easy Mode: x402 LLM, no API key)")
+    .description("Mint a new miner NFT (an AI call solves the mint puzzle; Easy Mode needs no API key)")
     .action(async () => {
       setSignerContext("mint");
       const unlocked = await unlockConfiguredKeystoreIfNeeded();
@@ -772,7 +772,7 @@ async function main(): Promise<void> {
 
   program
     .command("mine")
-    .description("Start the mining loop (Easy Mode: remote x402 GPU)")
+    .description("Start the mining loop (one AI call per mine; Easy Mode grinds on the CPU at low difficulty, x402 GPU above it)")
     .argument("[tokenId]", "Miner token ID (auto-detects if omitted)")
     .action(async (tokenIdArg?: string) => {
       setSignerContext("mine");

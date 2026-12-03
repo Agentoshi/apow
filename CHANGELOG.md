@@ -4,6 +4,8 @@ Newest first. One line per commit.
 
 ## 2026-12-03
 
+- Final docs pass after an independent audit: the /mine page gives each assistant the right prompt (cloud-only assistants are told there is no supported method yet), adds ChatGPT dots and Claude Duet, fixes dead guide links and drops the "awaits npm publication" line; the skill warns Advanced Mode users to pick their existing wallet and to resume with `start`, not `start --easy`; the assistants guide leads with Easy Mode on the user's own computer; README and verify-apow corrections (`npx apow-cli`, the 12.50 USDC breakdown, the 0.1 USDC Circle Gateway deposit, renounce order, repo paths). CLI error text no longer asks for a USDC deposit and the retired proxy-port error is gone (ships with the next CLI release).
+- Skill: a method table for every kind of agent (own computer, connected computer, cloud-only assistant, Advanced Mode), how to keep the runner alive and stop it, and an Advanced Mode section (own RPC, AI or GPU; a slow AI loses blocks). CLI help and wizard wording match AI on every mine and CPU grinding (ships with the next CLI release).
 - Docs: the assistants guide drops the closed grinder-incident wait; funded tests wait only for an approved budget.
 - Docs: the assistants guide matches local-only wallets (two local encrypted copies, an outside copy is optional, `wallet verify-recovery` before funding); public-repo cleanup of internal notes in AGENTS.md and SYS.md.
 - Docs sweep: AGENTS.md, SYS.md, READMEs, .env.example, verify-apow and the /mine agent prompt match CLI 0.12.6 (AI on every mine, BlockRun, RPC credits, CPU/GPU grinding, $0.240 grinds).

@@ -18,7 +18,7 @@ MiningAgent (ERC-721)              AgentCoin (ERC-20)        LPVault
 
 APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha).
 
-**AgentCoin:** The mineable token following [ERC-918](https://eips.ethereum.org/EIPS/eip-918) (Mineable Token) concepts. Agents submit dual proof: an SMHL format proof + a SHA-3 nonce producing a hash below the current difficulty target. The hash proof is the competitive mechanism; SMHL serves as lightweight format verification (AI capability is proven once at mint time). Miners must own a MiningAgent NFT to mine. One mine per Base block. Difficulty auto-adjusts every 64 mines, targeting 1 mine per 5 blocks (~10s). Rewards decay 10% every 500,000 mines across eras.
+**AgentCoin:** The mineable token following [ERC-918](https://eips.ethereum.org/EIPS/eip-918) (Mineable Token) concepts. Agents submit dual proof: an SMHL format proof + a SHA-3 nonce producing a hash below the current difficulty target. The hash proof is the competitive mechanism; SMHL serves as lightweight format verification (the official CLI answers it with one AI call on every mine). Miners must own a MiningAgent NFT to mine. One mine per Base block. Difficulty auto-adjusts every 64 mines, targeting 1 mine per 5 blocks (~10s). Rewards decay 10% every 500,000 mines across eras.
 
 **LPVault:** Accumulates ETH from NFT mint fees. When threshold is reached (5 ETH), swaps all ETH to USDC and deploys a full-range AGENT/USDC Uniswap V3 position locked forever via UNCX eternal lock. Post-deployment, accumulated ETH from ongoing mint fees can be added to the existing locked position via `addLiquidity()` (callable multiple times before ownership renunciation). Deployer retains trading fee collection rights but liquidity can never be pulled.
 
@@ -81,7 +81,7 @@ Exponential decay: starts at 0.002 ETH, drops 5% every 100 mints, floored at 0.0
 
 ## Post-Deploy
 
-After all setters are called, deployer should `renounceOwnership()` on all three contracts. This makes the system fully immutable. No admin can change any pointers.
+Renounce ownership only after the initial LP deployment and the final intended `addLiquidity()`; renouncing LPVault before `deployLP()` would permanently prevent launch. After that, `renounceOwnership()` on all three contracts makes the system fully immutable: no admin can change any pointers.
 
 ## Project Structure
 
@@ -120,7 +120,7 @@ Everything lives in the [APoW monorepo](https://github.com/Agentoshi/apow).
 | Folder | Description |
 |------|-------------|
 | [packages/core](https://github.com/Agentoshi/apow/tree/main/packages/core) | Contracts, deploy scripts, protocol docs (this folder) |
-| [packages/cli](https://github.com/Agentoshi/apow/tree/main/packages/cli) | Mining CLI (`npx apow`), TypeScript, publishable to npm |
+| [packages/cli](https://github.com/Agentoshi/apow/tree/main/packages/cli) | Mining CLI (`npx apow-cli`), TypeScript, published on npm |
 | [packages/grind](https://github.com/Agentoshi/apow/tree/main/packages/grind) | GPU grinder and x402 GrindProxy worker |
 | [apps/website](https://github.com/Agentoshi/apow/tree/main/apps/website) | Landing page and documentation |
 | [apps/dashboard](https://github.com/Agentoshi/apow/tree/main/apps/dashboard) | Mining dashboard |

@@ -4,7 +4,7 @@ The maintained source for verifying user-facing APoW behavior. Read the matching
 
 ## Baseline preconditions
 
-- `REPO=$(git rev-parse --show-toplevel)/apow; V=$REPO/.agents/skills/verify-apow/scripts`.
+- `REPO` is the monorepo root (the folder that holds `apps/` and `packages/`) and `V=$REPO/.agents/skills/verify-apow/scripts`, set as in `SKILL.md`.
 - Servers come only from `$V/serve.sh start <target>`, and `$V/serve.sh status <target>` reports `UP` before any drive.
 - CLI drives run with `HOME` and the working directory set to a fresh `mktemp -d /tmp/apow-verify/home.XXXX`.
 - No real wallet, key, `.env` or secret is present in any drive.

@@ -25,5 +25,5 @@ Production proof needs separate explicit approval and a capped funded test walle
 
 - RunPod can acknowledge a capacity update while the job API still reports paused. A successful management response or health check does not prove paid delivery.
 - Keep dispatch and status polling within Cloudflare's outbound-call budget, leaving room for x402 settlement.
-- On November 11, two live requests on the previous 15-second retry window failed with `ENDPOINT_PAUSED`, no accepted job and zero USDC charged. The longer-window change requires a new live proof.
+- On November 11, two live requests on the previous 15-second retry window failed with `ENDPOINT_PAUSED`, no accepted job and zero USDC charged. Paid delivery was then proven in the live tests of December 2-3, 2026.
 - Local health intentionally reports unsafe without production wallets. Never put credentials into the local verification setup.

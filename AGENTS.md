@@ -27,13 +27,13 @@ Live code for every APoW product. Public and MIT-licensed: github.com/Agentoshi/
 
 ## Rules
 - `packages/cli/skill.md` is canonical. When it changes, copy it byte for byte to `packages/core/docs/skill.md`, `apps/website/public/skill.md` and `apps/website/src/content/docs/skill.md` in the same commit. Downstream copies: the ClawHub `apow-mining` skill and `base-skills/skills/apow-mining/SKILL.md`.
-- Protocol docs: edit `packages/core/docs`, then run `npm run sync-docs` in `apps/website`. Never hand-edit `apps/website/src/content/docs`. A GitHub Action (`.github/workflows/sync-mint-price.yml`) rewrites the mint price in `packages/core/docs/README.md` every 6 hours.
+- Protocol docs: edit `packages/core/docs`, then run `npm run sync-docs` in `apps/website`. Never hand-edit `apps/website/src/content/docs`. A GitHub Action (`.github/workflows/sync-mint-price.yml`) runs every 6 hours to rewrite the mint price in `packages/core/docs/README.md`; its pattern (`For N ETH`) matches nothing in that file today, so it changes nothing.
 - Public repo: never commit infra IDs or keys. `wrangler.toml` files use placeholders (`<D1_DATABASE_ID>`, `<RUNPOD_TEMPLATE_ID>`); the real values sit in the gitignored `.cloudflare-ids.local`. Fill them in locally to deploy and never commit them.
 - Before `npm publish`, check the version and `npm whoami`.
 - Needs the maintainer's OK every time: `npm run deploy`, `wrangler deploy`, `wrangler secret put`, `npm publish`, `forge script --broadcast`, and any `apow mint|mine|fund|start|setup` against a funded wallet.
 
 ## Live services and risks
-- grind.apow.io: paid grinding settles USDC through x402 (priced from the target with a 0.2% minimum margin, $0.240 per grind at today's target) and wakes RunPod. The CLI calls it only when difficulty is above 2^16 expected hashes; below that it grinds on the CPU. Idle capacity must return to zero. Slow polling once exhausted Cloudflare's 50-call limit after charging. The polling fix is deployed; two Nov 11 tests then failed unpaid because RunPod remained paused. Public `21f4aac` now allows 60 seconds to resume with at most six dispatch calls. Live retest awaits approval after the two-attempt limit.
+- grind.apow.io: paid grinding settles USDC through x402 (priced from the target with a 0.2% minimum margin, $0.240 per grind at today's target) and wakes RunPod. The CLI calls it only when difficulty is above 2^16 expected hashes; below that it grinds on the CPU. Idle capacity must return to zero. Slow polling once exhausted Cloudflare's 50-call limit after charging. The polling fix is deployed, and the worker allows 60 seconds to resume with at most six dispatch calls. Paid remote-GPU delivery was proven in live tests on December 2-3, 2026.
 - apow.io serves the docs and the `skill.md` that agents install from, so a bad deploy breaks every agent's setup.
 
 ## Cloud Mining (active workstream)

@@ -20,7 +20,7 @@ actually available in each assistant; do not infer support from its brand.
 - A chat-only assistant can provide the user-facing setup link. The user opens
   APoW and controls the job; do not claim that the assistant controls it itself.
 - Direct CLI Easy Mode is available today on the user's own trusted
-  computer, with independent recovery, secure signing, permitted execution, and
+  computer, with a verified local recovery, secure signing, permitted execution, and
   a reliable stop. An assistant's own cloud VM is not a mining-wallet host.
 
 Keep account authentication separate from wallet signing. The assistant receives

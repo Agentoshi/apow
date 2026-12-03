@@ -407,7 +407,7 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
     console.log("");
     console.log(`    Fix options:`);
     console.log(`    1. Run ${ui.cyan("apow build-grinders")} for 100x faster local mining (~500 MH/s)`);
-    console.log(`    2. Add USDC to wallet for x402 GPU mining (~20 GH/s, ~$0.006/mine)`);
+    console.log(`    2. Set USE_X402_GRIND=true for x402 remote GPU grinding, paid per grind in USDC (${ui.cyan("apow start")} converts Base ETH)`);
     console.log(`    3. Set up VAST.ai CUDA for ~20 GH/s (see docs)`);
     console.log("");
     if (!options.easyMode) {
@@ -426,7 +426,7 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
     console.log("");
     console.log(`    Fix options:`);
     console.log(`    1. Run ${ui.cyan("apow build-grinders")} for 100x faster local mining (~500 MH/s)`);
-    console.log(`    2. Add USDC to wallet for x402 GPU mining (~20 GH/s, ~$0.006/mine)`);
+    console.log(`    2. Set USE_X402_GRIND=true for x402 remote GPU grinding, paid per grind in USDC (${ui.cyan("apow start")} converts Base ETH)`);
     console.log(`    3. Set up VAST.ai CUDA for ~20 GH/s (see docs)`);
     console.log("");
     if (!options.easyMode) {

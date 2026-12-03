@@ -47,7 +47,8 @@ funding instructions. Rerun the same command after deposit to mint or resume
 an existing rig; the wallet address stays the same.
 
 See the [assistant profiles](https://apow.io/docs/technical/assistants) for Grok Bot,
-Muse, Instinct, Wajo, OpenClaw, Hermes, Claude Code, Codex, and other runtimes.
+ChatGPT dots, Muse, Claude Duet, Instinct, Wajo / Fo, OpenClaw, Hermes, Claude Code,
+Codex, and other runtimes.
 The [managed cloud service](https://apow.io/docs/technical/managed-mining) is in
 development; the current CLI still needs a runner.
 
@@ -87,7 +88,7 @@ If you want to control each step manually, the older step-by-step flow is still 
 | Command | Description |
 |---------|-------------|
 | `apow start [--easy]` | Existing Easy/Advanced flow: setup -> Base funding check/handoff -> mint -> mine |
-| `apow setup` | Agent-first setup wizard: Easy Mode (x402 everywhere) or Advanced Mode |
+| `apow setup` | Agent-first setup wizard: Easy Mode (no keys, recommended) or Advanced Mode (your own GPU, RPC or AI) |
 | `apow fund` | ETH-only funding quote, conversion, and configured bridge routes |
 | `apow wallet new` | Generate a new encrypted mining wallet |
 | `apow wallet verify-recovery` | Test fresh-process unlock before funding |
@@ -217,8 +218,10 @@ yet recorded as a completed APoW mainnet mint.
 
 Send **one asset: Base ETH**. `apow start --easy` quotes the current rig price,
 a conservative 0.003 ETH reserve, swap gas, and the missing USDC service budget:
-2 USDC for AI and grinding, plus a 10 USDC RPC credit bundle (about 12.50 USDC in
-total) when the wallet has fewer than 50,000 RPC credits left.
+2 USDC for AI and grinding, plus 10.5 USDC for RPC (a 10 USDC credit bundle and a
+0.5 USDC reserve) when the wallet has fewer than 50,000 RPC credits left: about
+12.50 USDC in total. Easy Mode also moves 0.1 USDC of that into Circle Gateway,
+which the per-call RPC fallback pays from.
 The reserve is not the actual gas cost per mine. The Uniswap quote includes a
 2% input buffer and requires enough USDC output; the CLI checks balances again
 after the swap. The fee budget uses current L2 fee caps, a fixed transaction gas
@@ -244,7 +247,7 @@ the CLI does not ask the user to supply both ETH and USDC.
 
 ## x402 GPU Grinding
 
-No GPU? Remote GPU nonce grinding at `grind.apow.io` via the [x402 payment protocol](https://www.x402.org/), zero setup. The price comes from the mining target with a 0.2% minimum margin: $0.240 per grind at today's target. Prepaid packs of 2-10 grinds cut per-request payments. The GPU stays warm for 60 s after a job, and a grind whose challenge went stale is not charged.
+No GPU? Remote GPU nonce grinding at `grind.apow.io` via the [x402 payment protocol](https://www.x402.org/), zero setup. The price comes from the mining target with a 0.2% minimum margin: $0.240 per grind at today's target. Prepaid packs cut per-request payments (up to 4 grinds at today's price under the default 1 USDC payment cap). The GPU stays warm for 60 s after a job, and a grind whose challenge went stale is not charged.
 
 ```bash
 # In your .env (enabled automatically in Easy Mode)

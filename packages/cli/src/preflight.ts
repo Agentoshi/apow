@@ -277,7 +277,7 @@ export async function runPreflight(level: PreflightLevel): Promise<void> {
       }
     }
 
-    // Check 5: LLM provider readiness (required for minting only)
+    // Check 5: AI provider readiness (the rig mint and every mine need it)
     if (level === "wallet") {
       if (config.llmProvider === "clawrouter") {
         if (!account) {

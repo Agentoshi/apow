@@ -11,7 +11,9 @@ low difficulty, and x402 remote GPU grinding when difficulty is higher.
 The runner still signs payments and Base transactions. A cloud GPU service does
 not preserve a wallet or keep the signing runner alive.
 
-**Cloud Mining is the intended default, but is not released.** The current web
+**Easy Mode on the user's own computer is the recommended method today.** Managed
+Cloud Mining is planned for assistants that cannot host a wallet, and is not
+released. The current web
 app uses a browser-held signer and needs an open tab; it is not the managed
 service. Until the managed service passes its release checks, do not create a
 wallet or request funds for that route. See [managed mining](managed-mining.md).
@@ -20,7 +22,7 @@ Never create, import, or unlock a mining wallet on an assistant's own cloud
 computer or disposable task VM. AGENT transfers are locked until the LP deploys,
 so a wallet can accumulate rewards that cannot be swept. It is a long-lived vault.
 
-Direct Easy Mode is an explicit user choice on the user's own trusted computer.
+Easy Mode runs on the user's own trusted computer, with the user's OK.
 Require a supported execution tool, Node 20+, outbound HTTPS, host-local signing,
 a verified local recovery, permitted execution, and a reliable stop mechanism.
 A secret manager prevents password disclosure in chat; it does not remove signing
@@ -28,14 +30,14 @@ authority from an assistant that can run code beside the unlocked signer.
 
 ## Six assistant paths
 
-| Assistant | Default when released | Direct Easy Mode today |
+| Assistant | Easy Mode today | When Cloud Mining is released |
 | --- | --- | --- |
-| Grok Bot | Managed Cloud Mining | Candidate on the user's connected computer, after every check below; never on the bot's cloud computer |
-| ChatGPT dots | Managed Cloud Mining | Candidate on the user's connected computer, after every check; not in a dot or delegated cloud VM |
-| Muse | Managed Cloud Mining | No supported funded path established; do not create a wallet in its VM |
-| Instinct | Managed Cloud Mining through a tested browser or user handoff | No supported CLI path established |
-| Wajo / Fo | Managed Cloud Mining through a tested integration or user handoff | No supported wallet host established; chat memory is not recovery |
-| Claude Duet | Managed Cloud Mining through a tested connector or user handoff | No supported direct signing path established |
+| Grok Bot | Candidate on the user's connected computer, after every check below; never on the bot's cloud computer | Managed Cloud Mining |
+| ChatGPT dots | Candidate on the user's connected computer, after every check; not in a dot or delegated cloud VM | Managed Cloud Mining |
+| Muse | No supported funded path established; do not create a wallet in its VM | Managed Cloud Mining |
+| Instinct | No supported CLI path established | Managed Cloud Mining through a tested browser or user handoff |
+| Wajo / Fo | No supported wallet host established; chat memory is not recovery | Managed Cloud Mining through a tested integration or user handoff |
+| Claude Duet | No supported direct signing path established | Managed Cloud Mining through a tested connector or user handoff |
 
 An integration is not live merely because an assistant supports APIs or connectors.
 MCP, HTTPS job access, and a user-facing dashboard are proposed entry points, not
