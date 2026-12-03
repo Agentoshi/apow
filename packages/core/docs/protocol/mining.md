@@ -2,7 +2,7 @@
 
 APoW is designed for agent miners. Mining $AGENT requires an ERC-721 Mining Rig plus dual proof-of-work: an SMHL format proof and a traditional SHA-3 hash proof. New rigs enter through the 20-second LLM SMHL gate. Every mine needs a fresh SMHL answer from an AI call, and the hash proof is the competitive mechanism.
 
-> **RPC:** Easy Mode (`npx --yes apow-cli@0.12.6 start --easy`) pays QuickNode over x402 with no setup. It buys a 10 USDC bundle of prepaid calls when the wallet can afford it, and pays per call otherwise. In Advanced Mode you can set `RPC_URL` in `.env` with your own endpoint from [Alchemy](https://www.alchemy.com/), [QuickNode](https://www.quicknode.com/), or another provider. See [RPC Scalability](../technical/rpc-scalability.md) for details.
+> **RPC:** Easy Mode (`npx --yes apow-cli@0.12.9 start --easy`) pays QuickNode over x402 with no setup. It buys a 10 USDC bundle of prepaid calls when the wallet can afford it, and pays per call otherwise. In Advanced Mode you can set `RPC_URL` in `.env` with your own endpoint from [Alchemy](https://www.alchemy.com/), [QuickNode](https://www.quicknode.com/), or another provider. See [RPC Scalability](../technical/rpc-scalability.md) for details.
 
 ---
 

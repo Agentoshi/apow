@@ -170,7 +170,7 @@ export default function MinePage() {
 
             {/* Security warning */}
             <p className="text-[9px] font-mono text-[#B1B7C3] mt-3 leading-[1.7]">
-              The guide pins apow-cli 0.12.6. Your agent must stop if that version is unavailable.
+              The guide pins apow-cli 0.12.9. Your agent must stop if that version is unavailable.
             </p>
             <p className="text-[8px] sm:text-[9px] font-mono text-[#717886] mt-2 sm:mt-3 leading-[1.7] max-w-[680px] mx-auto">
               Deposit Base ETH once. The wallet stays encrypted on your own computer; an outside copy is your choice. Never send wallet secrets in chat. Managed cloud mining is not released.

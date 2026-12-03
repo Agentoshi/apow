@@ -503,6 +503,9 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
 
       while (!grind) {
         const abortController = new AbortController();
+        // Set only when the challenge really changed. The abort signal alone can't tell: it also
+        // fires when a grinder wins, and an AI failure after that must not look like a stale challenge.
+        let challengeChanged = false;
         // At low difficulty the user's own CPU finds a nonce at once: skip the paid remote GPU.
         const grindHere = useHttpGrind && isLowDifficulty(target);
         const nonceSpinner = ui.spinner(`Grinding nonce (${grindHere ? "CPU, low difficulty" : modeLabel})...`);
@@ -533,6 +536,7 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
               const fresh = await readMiningChallenge(Math.min(staleCheckMs, 5_000));
               if (fresh[0] !== challengeNumber && !abortController.signal.aborted) {
                 staleRestarts++;
+                challengeChanged = true;
                 nonceSpinner.stop(`Challenge changed — restarting grind (stale #${staleRestarts})`);
                 abortController.abort();
                 stopStaleChecks();
@@ -653,7 +657,7 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
           }
         } catch (err) {
           stopStaleChecks();
-          if (abortController.signal.aborted) {
+          if (challengeChanged) {
             // Challenge went stale — re-fetch and retry
             const freshChallenge = await readMiningChallenge();
             [challengeNumber, target] = [freshChallenge[0], freshChallenge[1]];

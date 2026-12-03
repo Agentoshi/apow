@@ -562,6 +562,24 @@ async function requestProviderSolution(provider: LlmProvider, prompt: string, at
   }
 }
 
+/**
+ * How long to wait after a rate-limit error, in ms; 0 for any other error. BlockRun's free models
+ * allow 30 calls a minute per IP and answer "Retry after 3s" above that.
+ */
+export function rateLimitWaitMs(message: string): number {
+  if (!/\b429\b|rate limit/i.test(message)) return 0;
+  const asked = Number(/retry after (\d+)\s*s/i.exec(message)?.[1] ?? 3);
+  return Math.min(Math.max(asked, 1), 15) * 1000;
+}
+
+function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 export async function solveSmhlChallenge(
   challenge: SmhlChallenge,
   onAttempt?: (attempt: number) => void,
@@ -608,6 +626,9 @@ export async function solveSmhlChallenge(
         // it confuses the prompt. Clear feedback so next attempt starts fresh.
         feedback = undefined;
         lastIssues = `attempt ${attempt} (${describeProvider(provider)}): ${msg}`;
+        // Rate limited: wait as long as the provider asked, or the next call fails the same way.
+        const waitMs = rateLimitWaitMs(msg);
+        if (waitMs > 0) await sleepUnlessAborted(waitMs, signal);
         break;
       }
     }

@@ -1,7 +1,7 @@
 ---
 name: apow-mining
 description: Mine AGENT on Base with the official APoW CLI from any AI agent that can run commands. Easy Mode is the default for every agent; one encrypted local wallet, one Base ETH deposit, an AI answer on every mine.
-allowed-tools: Bash(npx --yes apow-cli@0.12.6 --version) Bash(npx --yes apow-cli@0.12.6 start --easy) Bash(npx --yes apow-cli@0.12.6 wallet verify-recovery)
+allowed-tools: Bash(npx --yes apow-cli@0.12.9 --version) Bash(npx --yes apow-cli@0.12.9 start --easy) Bash(npx --yes apow-cli@0.12.9 wallet verify-recovery)
 metadata:
   openclaw:
     requires:
@@ -59,7 +59,7 @@ the ETH swapped to USDC (about 12.50 USDC, most of it a 10 USDC bundle of 1M
 fast RPC calls), then continuous mining until stopped. Get the user's OK, then:
 
 ```bash
-npx --yes apow-cli@0.12.6 start --easy
+npx --yes apow-cli@0.12.9 start --easy
 ```
 
 Every mine starts with an AI call that answers the mine's SMHL puzzle: that
@@ -72,7 +72,7 @@ ETH deposit**, printing the address and amount. Before the user sends it,
 check the wallet unlocks from scratch:
 
 ```bash
-npx --yes apow-cli@0.12.6 wallet verify-recovery
+npx --yes apow-cli@0.12.9 wallet verify-recovery
 ```
 
 After the deposit, run `start --easy` again: it swaps what it needs, mints a rig
@@ -108,8 +108,8 @@ interactive and may ask for an API key, so the user runs it in their own
 terminal and picks option 2; keys never go through chat:
 
 ```bash
-npx --yes apow-cli@0.12.6 setup
-npx --yes apow-cli@0.12.6 start
+npx --yes apow-cli@0.12.9 setup
+npx --yes apow-cli@0.12.9 start
 ```
 
 If this machine already has an APoW wallet, the user picks "Existing encrypted

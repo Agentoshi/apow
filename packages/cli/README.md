@@ -53,7 +53,7 @@ The [managed cloud service](https://apow.io/docs/technical/managed-mining) is in
 development; the current CLI still needs a runner.
 
 ```bash
-npx --yes apow-cli@0.12.6 start --easy
+npx --yes apow-cli@0.12.9 start --easy
 ```
 
 Relevant Easy Mode settings include:
