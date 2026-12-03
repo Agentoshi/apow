@@ -4,6 +4,7 @@ Newest first. One line per commit.
 
 ## 2026-12-03
 
+- Docs: the assistants guide drops the closed grinder-incident wait; funded tests wait only for an approved budget.
 - Docs: the assistants guide matches local-only wallets (two local encrypted copies, an outside copy is optional, `wallet verify-recovery` before funding); public-repo cleanup of internal notes in AGENTS.md and SYS.md.
 - Docs sweep: AGENTS.md, SYS.md, READMEs, .env.example, verify-apow and the /mine agent prompt match CLI 0.12.6 (AI on every mine, BlockRun, RPC credits, CPU/GPU grinding, $0.240 grinds).
 - CLI 0.12.6: review fixes for the AI on every mine: free BlockRun calls never pay, paid calls only to BlockRun's payee at 0.01 USDC max and without client retries; the challenge is re-read after the AI answers and right before submit; replaced AI solves are cancelled; an existing OpenAI key stays the default; x402 payments for another chain are refused. Website docs, skill.md and README match: Easy Mode recommended for every agent.

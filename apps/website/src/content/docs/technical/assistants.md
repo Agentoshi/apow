@@ -1,6 +1,6 @@
 # Personal Assistant Mining Guide
 
-APoW routing updated **10 November 2026**. These are support requirements and
+APoW routing updated **3 December 2026**. These are support requirements and
 readiness checks, not claims that an assistant has passed funded mining tests.
 Use the [mining skill](../skill.md) for the pinned CLI and complete setup flow.
 
@@ -114,8 +114,7 @@ to USDC. Do not invent a fixed ETH amount or ask for a separate USDC deposit.
 ## End-to-end proof
 
 No complete per-agent pass is recorded for the six assistants above. Version and
-readiness checks are free; funded tests wait for the grinder incident to be
-resolved and a finite budget to be approved.
+readiness checks are free; funded tests wait for a finite budget to be approved.
 
 A pass needs the same recoverable wallet throughout, a valid nonce delivered to
 the client, reconciled x402 payment, a confirmed Base mine, a clean stop, and a
