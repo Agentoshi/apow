@@ -1,0 +1,39 @@
+# Changelog
+
+Newest first. One line per commit.
+
+## 2026-12-03
+
+- Docs: the assistants guide matches local-only wallets (two local encrypted copies, an outside copy is optional, `wallet verify-recovery` before funding); public-repo cleanup of internal notes in AGENTS.md and SYS.md.
+- Docs sweep: AGENTS.md, SYS.md, READMEs, .env.example, verify-apow and the /mine agent prompt match CLI 0.12.6 (AI on every mine, BlockRun, RPC credits, CPU/GPU grinding, $0.240 grinds).
+- CLI 0.12.6: review fixes for the AI on every mine: free BlockRun calls never pay, paid calls only to BlockRun's payee at 0.01 USDC max and without client retries; the challenge is re-read after the AI answers and right before submit; replaced AI solves are cancelled; an existing OpenAI key stays the default; x402 payments for another chain are refused. Website docs, skill.md and README match: Easy Mode recommended for every agent.
+- CLI: every mine's SMHL answer comes from an AI call (proof of agentic work), solved while the nonce grinds; AI goes straight to BlockRun (free models first, 0.002 USDC x402 fallback signed under the policy); the ClawRouter proxy and its raw-key handout are gone; BlockRun is the default AI in every mode.
+- CLI Easy Mode: the deposit also covers a 10 USDC bundle of RPC credits when the wallet has under 50,000 calls left (12.50 USDC target instead of 2).
+- CLI 0.12.5: version pins in skill.md and its copies; README.
+
+## 2026-12-02
+
+- CLI Easy Mode: x402 RPC on QuickNode prepaid credits (10 USDC for 1M calls, about 0.1 s a call) when the wallet can afford a bundle; the signing policy allows one bundle a day to QuickNode and its sign-in message only; zero or negative x402 amounts are refused.
+- CLI Easy Mode: at low difficulty (up to 2^16 expected hashes) the nonce is found on the user's CPU; the paid remote GPU runs only when difficulty is higher.
+- SYS.md: C4 context, container and Easy Mode views, folder tree, feature map.
+- CLI Easy Mode: one paid RPC call per mine submit (fixed gas, tracked nonce, cached fees); a rejected nanopayment retries paying per call.
+- CLI Easy Mode: the miner no longer aborts a remote grind when the challenge moves; Circle Gateway top-ups wait 2 h between deposits.
+- Grinder: a cached challenge that doesn't match is confirmed against the chain before a request is called stale.
+- Grinder credits: a pack switches on only when the USDC transfer to the service is on chain (migration 0005).
+- Credits: the client keeps its own token and sends only its hash; packs start unsettled (migration 0004).
+- Credits: a credit covers only grinds priced at or below the pack's unit price; ledger errors return 503 instead of "used up".
+- CLI: grind on prepaid credit packs (2–10 grinds per payment, within the per-request cap).
+- Grinder: prepaid grind credits, POST /credits (migration 0003).
+- CLI Easy Mode: x402 RPC on QuickNode nanopayments from a small Circle Gateway deposit; the signing policy allows capped Gateway deposits.
+- Grinder pricing: 0.2% minimum margin, no fixed $0.301 floor ($0.240 per grind at today's target).
+- CLI: stale-challenge retries pause 1 s and stop after 50 in a row.
+- Grinder: challenge read only for paying callers and cached 2 s; only delivered grinds keep the GPU warm.
+- Easy Mode: warm GPU for 60 s after a paid job with FlashBoot; no charge for a nonce whose challenge went stale (409, never settled).
+- CLI mint: 30% gas headroom over the estimate (a mint ran out of gas on Base).
+- CLI Easy Mode: every RPC call stays on x402.
+- CLI 0.12.4: two encrypted local copies of each new wallet; one-flow `skill.md` for any agent.
+- CLI: wait out an uncharged busy GPU (503 charged:false), steadier grinder preflight.
+- Grinder: back-to-back paid grinds no longer refused by RunPod's lagging counters; the tail waiver covers only our own job.
+- CLI: `@quicknode/x402` 0.1.3, so Easy Mode's paid RPC pays in plain USDC.
+- CLI: pass Claude Code its own login token, and recognise the new JSON auth status.
+- CLI policy: funding swaps may pay only the wallet or the router; EIP-7702 delegations are never signed.

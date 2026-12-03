@@ -26,16 +26,6 @@ export function getSigner(): ApowSigner | null {
     address: base.address,
     kind: config.walletSource === "keystore" ? "keystore" : "env-key",
     account: guarded,
-    unsafeRawKeyFor(consumer) {
-      appendAudit({
-        address: base.address,
-        kind: "raw-key-handout",
-        target: consumer,
-        verdict: "allow",
-        policyRule: "raw-key-handout",
-      });
-      return rawKey;
-    },
   };
   return cachedSigner;
 }

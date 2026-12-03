@@ -5,7 +5,9 @@ import {
   assessRunpodSafety,
   assessWalletSplit,
   buildInitialGrindLedgerRow,
+  buildRunpodCapacityPatch,
   economicsLedgerRequired,
+  fromRunpodV2Endpoint,
   getPricingConfig,
   isRunpodPendingStatus,
   quotePriceFromTarget,
@@ -217,4 +219,27 @@ test("ledger row captures economics without storing raw payment material", () =>
   assert.equal("payment" in row, false);
   assert.equal("signature" in row, false);
   assert.equal("authorization" in row, false);
+});
+
+test("a paused RunPod v2 endpoint on the ADA_24 pool can autostart for a paid grind", () => {
+  const config = fromRunpodV2Endpoint({
+    id: "endpoint-test",
+    name: "apow-grind",
+    workers: { min: 0, max: 0, idleTimeout: 5 },
+    scaling: { type: "QUEUE_DELAY", queueDelay: 4 },
+    gpu: { pools: ["ADA_24"], count: 1 },
+    flashboot: "FLASHBOOT",
+    timeout: 300_000,
+  });
+  assert.equal(config.workersMax, 0);
+  assert.deepEqual(config.gpuTypeIds, ["ADA_24"]);
+  const pricing = getPricingConfig({});
+  const safety = assessRunpodSafety({ ...safeRunpod, config }, pricing, { allowPausedAutostart: true });
+  assert.deepEqual(safety.reasons, []);
+  assert.equal(safety.safe, true);
+});
+
+test("RunPod capacity changes send only worker limits, never a template", () => {
+  const patch = buildRunpodCapacityPatch({}, safeRunpod.config, 1);
+  assert.deepEqual(patch, { workers: { min: 0, max: 1, idleTimeout: 5 }, timeout: 300_000 });
 });

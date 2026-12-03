@@ -5,11 +5,15 @@ import { appendAudit } from "../policy/audit-log";
 import { getSignerContext } from "../policy/context";
 import { assertAllowed, evaluateTx, evaluateTypedData } from "../policy/policy";
 import { recordSpend } from "../policy/spend-ledger";
-import { calldataSelector } from "../policy/decode";
+import { calldataSelector, isQuicknodeSignIn } from "../policy/decode";
 
 export function createGuardedAccount(base: LocalAccount): LocalAccount {
   return {
     ...base,
+    // EIP-7702 delegation would hand the wallet's code to another contract. Never signed.
+    async signAuthorization() {
+      throw new Error("Policy denied: eip7702-authorization-denied. APoW CLI never delegates the wallet's code.");
+    },
     async signTransaction(transaction, options) {
       const context = getSignerContext();
       const verdict = evaluateTx({
@@ -17,6 +21,7 @@ export function createGuardedAccount(base: LocalAccount): LocalAccount {
         to: transaction.to,
         value: transaction.value,
         data: transaction.data,
+        authorizationList: (transaction as { authorizationList?: readonly unknown[] }).authorizationList,
         context,
       });
       appendAudit({
@@ -52,6 +57,17 @@ export function createGuardedAccount(base: LocalAccount): LocalAccount {
       return base.signTypedData(parameters);
     },
     async signMessage({ message }) {
+      if (isQuicknodeSignIn(message, base.address)) {
+        appendAudit({
+          address: base.address,
+          kind: "other",
+          target: "signMessage",
+          verdict: "allow",
+          policyRule: "quicknode-rpc-sign-in",
+          context: getSignerContext(),
+        });
+        return base.signMessage({ message });
+      }
       appendAudit({
         address: base.address,
         kind: "other",

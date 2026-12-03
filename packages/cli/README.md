@@ -8,8 +8,9 @@ flow continuously to earn $AGENT tokens. The contracts are
 **Your agent does all the work. You just fund a wallet.**
 
 `apow setup` is agent-first:
-- `Easy Mode`: no config, x402 for RPC + LLM + GPU grinding
-- `Advanced Mode`: choose which credentials you supply and which services stay autonomous
+- `Easy Mode` (recommended for every agent): no keys or accounts; QuickNode RPC and
+  BlockRun AI over x402, the CPU for the nonce at low difficulty and a remote GPU above it
+- `Advanced Mode` (`apow setup`, option 2): for users who want their own GPU, RPC or AI
 
 `apow start` is the fastest path: choose Easy or Advanced Mode, complete the
 mandatory Base funding handoff, mint, and mine continuously. Agents can select
@@ -32,7 +33,9 @@ npx apow-cli
 > **v0.8.0+: Bring your own RPC or use auto-pay.** You need a Base RPC endpoint. Two options:
 >
 > 1. **Bring your own** (free): Get a free RPC URL from [Alchemy](https://www.alchemy.com/), [QuickNode](https://www.quicknode.com/), or any Base RPC provider. Set `RPC_URL` in your `.env`.
-> 2. **QuickNode x402** (paid, zero setup): Set `USE_X402=true` in your `.env`. Your mining wallet pays for RPC usage via the [x402 payment protocol](https://www.x402.org/). Deposit Base ETH through the funding flow; the CLI converts the initial 2.00 USDC service budget. No API key or account needed.
+> 2. **QuickNode x402** (paid, zero setup, Easy Mode): Set `USE_X402=true` in your `.env`. Your mining wallet pays for RPC usage via the [x402 payment protocol](https://www.x402.org/). With enough USDC the CLI buys a 10 USDC bundle of 1,000,000 prepaid calls (about 0.1 s per call), at most one bundle per day under the signing policy; otherwise it pays per call. Deposit Base ETH through the funding flow; the CLI converts about 12.50 USDC, most of it that bundle. No API key or account needed.
+>
+> Without `RPC_URL` or `USE_X402` the CLI refuses to mine. The public Base node is used only for a few funding reads before a wallet has USDC.
 >
 > Run `apow setup` to configure interactively.
 
@@ -49,7 +52,7 @@ The [managed cloud service](https://apow.io/docs/technical/managed-mining) is in
 development; the current CLI still needs a runner.
 
 ```bash
-npx --yes apow-cli@0.12.3 start --easy
+npx --yes apow-cli@0.12.6 start --easy
 ```
 
 Relevant Easy Mode settings include:
@@ -58,7 +61,7 @@ Relevant Easy Mode settings include:
 KEYSTORE_PATH=~/.apow/keystores/wallet-0x....json
 USE_X402=true
 USE_X402_GRIND=true
-LLM_PROVIDER=clawrouter
+LLM_PROVIDER=clawrouter          # BlockRun called directly, no key; the value keeps its old name
 ALLOW_LOCAL_FALLBACK_WITH_X402=false
 ```
 
@@ -109,13 +112,13 @@ Create a `.env` file or use `apow setup`:
 
 ```bash
 KEYSTORE_PATH=~/.apow/keystores/wallet-0x....json  # Preferred: encrypted wallet JSON
-USE_X402=true                  # Auto-pay RPC + LLM via x402 (2.00 USDC minimum starting balance, no API keys)
+USE_X402=true                  # Auto-pay RPC via x402 (about 12.50 USDC with the RPC credit bundle, no API keys)
 USE_X402_GRIND=true            # Auto-pay remote GPU grinding via x402
 ALLOW_LOCAL_FALLBACK_WITH_X402=false  # Easy Mode default: do not burn local CPU while x402 GPU is active
 # STALE_CHECK_INTERVAL=5       # Seconds between stale-challenge checks while grinding (default: 5)
 # RPC_URL=https://...          # Or: bring your own RPC (free from Alchemy, QuickNode, etc.)
-# LLM_PROVIDER=clawrouter     # x402: clawrouter | API key: openai/anthropic/gemini/deepseek/qwen | local/subscription CLI: ollama/claude-code/codex
-# LLM_MODEL=...              # Optional override; x402 selects automatically
+# LLM_PROVIDER=clawrouter     # default: BlockRun direct, no key | API key: openai/anthropic/gemini/deepseek/qwen | local/subscription CLI: ollama/claude-code/codex
+# LLM_MODEL=...              # Optional override; BlockRun tries free models first, then a paid one
 # LLM_API_KEY=sk-...          # Required only for API-key providers
 # KEYSTORE_PASSWORD=          # Temporary unlock only; never store the password here
 # KEYSTORE_PASSWORD_CMD=...   # Preferred headless unlock command, stdout is used as password
@@ -159,16 +162,26 @@ For headless unlocks, prefer a command that prints the password from your OS sec
 KEYSTORE_PASSWORD_CMD="security find-generic-password -s apow-keystore -w"
 ```
 
-## LLM Providers (for Minting)
+## AI Providers (every mine)
 
-An LLM is required when minting a new Mining Rig NFT because the mint gate uses a
-20-second SMHL challenge. Easy Mode handles SMHL and mining automatically after
-the user funds the dedicated wallet.
+Every mine, in every mode, makes one AI call that answers the mine's SMHL puzzle.
+That answer is the agentic work in Agentic Proof of Work. The rig mint uses one
+too, inside its 20-second SMHL window. The contract checks only the answer's
+shape: length within 5, word count within 2, and one required character. There
+is no code-only solver.
+
+The default is [BlockRun](https://blockrun.ai), called directly with no key:
+free models first, then a paid model at 0.002 USDC per call over x402. The CLI
+pays only BlockRun's payee, at most 0.01 USDC per call, under the signing policy.
+An `OPENAI_API_KEY` or `LLM_API_KEY` in the environment, or an explicit
+`LLM_PROVIDER`, takes precedence. With x402 on, BlockRun is the fallback when
+another provider fails. The `clawrouter` value of `LLM_PROVIDER` is the old name
+for BlockRun direct; the ClawRouter proxy is no longer used.
 
 Advanced Step 3 groups the choices by payment and execution model:
 
-1. **Auto** — Zero Config via x402. The model is selected automatically and each
-   request is paid from the mining wallet's Base USDC balance.
+1. **Auto** — BlockRun with no key: free models first, then 0.002 USDC per call
+   paid from the mining wallet's Base USDC balance.
 2. **API key** — OpenAI, Anthropic, Gemini, DeepSeek, or Qwen.
 3. **Local / subscription CLI** — Ollama runs inference on the user's machine;
    Claude Code and Codex run local command-line clients but use hosted models and
@@ -176,7 +189,7 @@ Advanced Step 3 groups the choices by payment and execution model:
 
 | Provider | Default model | Billing | Notes |
 |----------|---------------|---------|-------|
-| Auto via x402 | Automatic | Wallet-paid USDC | Zero Config; no API key or model selection required |
+| Auto (BlockRun) | Free models first, then a paid model | Free, or 0.002 USDC per call over x402 | Default; no API key or model selection required |
 | OpenAI | `gpt-4o-mini` | ~$0.001 | Cheapest API key option, fast |
 | Gemini | `gemini-2.5-flash` | ~$0.001 | Fast, good accuracy |
 | DeepSeek | `deepseek-chat` | ~$0.001 | Fast, accessible in China |
@@ -186,7 +199,7 @@ Advanced Step 3 groups the choices by payment and execution model:
 | Claude Code | `haiku` | Claude subscription allowance | Hosted inference through an installed, signed-in CLI |
 | Codex | `gpt-5.6-luna` | ChatGPT subscription allowance | Hosted inference through an installed, signed-in CLI |
 
-Prepare one of the local/subscription choices before minting:
+Prepare one of the local/subscription choices before minting and mining:
 
 ```bash
 ollama pull llama3.1   # Ollama only; keep the Ollama service running
@@ -203,7 +216,9 @@ yet recorded as a completed APoW mainnet mint.
 ## Funding (v0.7.0+)
 
 Send **one asset: Base ETH**. `apow start --easy` quotes the current rig price,
-a conservative 0.003 ETH reserve, swap gas, and the missing 2 USDC service budget.
+a conservative 0.003 ETH reserve, swap gas, and the missing USDC service budget:
+2 USDC for AI and grinding, plus a 10 USDC RPC credit bundle (about 12.50 USDC in
+total) when the wallet has fewer than 50,000 RPC credits left.
 The reserve is not the actual gas cost per mine. The Uniswap quote includes a
 2% input buffer and requires enough USDC output; the CLI checks balances again
 after the swap. The fee budget uses current L2 fee caps, a fixed transaction gas
@@ -229,7 +244,7 @@ the CLI does not ask the user to supply both ETH and USDC.
 
 ## x402 GPU Grinding
 
-No GPU? No problem. Remote RTX 4090 nonce grinding via the [x402 payment protocol](https://www.x402.org/) — ~$0.006/grind (dynamic pricing tracks actual GPU cost), zero setup:
+No GPU? Remote GPU nonce grinding at `grind.apow.io` via the [x402 payment protocol](https://www.x402.org/), zero setup. The price comes from the mining target with a 0.2% minimum margin: $0.240 per grind at today's target. Prepaid packs of 2-10 grinds cut per-request payments. The GPU stays warm for 60 s after a job, and a grind whose challenge went stale is not charged.
 
 ```bash
 # In your .env (enabled automatically in Easy Mode)
@@ -237,7 +252,7 @@ USE_X402_GRIND=true
 # ALLOW_LOCAL_FALLBACK_WITH_X402=true   # Advanced Mode hybrid option
 ```
 
-In Easy Mode, the HTTP grinder is the only nonce source, so agents do not silently burn local CPU while remote x402 GPU mining is active. Advanced Mode can opt into a hybrid local fallback. Front-running is cryptographically impossible — nonces are bound to `keccak256(challenge, msg.sender, nonce)`.
+In Easy Mode the CPU finds the nonce at low difficulty (up to 2^16 expected hashes) and the remote GPU runs only when difficulty is higher. Local grinding does not run alongside a paid GPU job. Advanced Mode can opt into a hybrid local fallback. Front-running is cryptographically impossible — nonces are bound to `keccak256(challenge, msg.sender, nonce)`.
 
 | Config | Description |
 |--------|-------------|

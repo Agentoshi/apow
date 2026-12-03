@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 
 import {
+  getKeystoreCopyPath,
   getGeneratedWalletsPath,
   loadEncryptedKeystoreFile,
   loadGeneratedWalletAddresses,
@@ -24,6 +25,13 @@ test("encrypted keystore round-trips with private file permissions", async () =>
     assert.equal(loadEncryptedKeystoreFile(path, "test-password"), privateKey);
     assert.equal(statSync(path).mode & 0o777, 0o600);
     assert.equal(statSync(join(home, ".apow", "keystores")).mode & 0o777, 0o700);
+    // A second, identical encrypted copy in its own folder opens to the same key.
+    const copy = getKeystoreCopyPath(account.address, apowDir);
+    assert.notEqual(copy, path);
+    assert.equal(loadEncryptedKeystoreFile(copy, "test-password"), privateKey);
+    assert.equal(statSync(copy).mode & 0o777, 0o600);
+    rmSync(path);
+    assert.equal(loadEncryptedKeystoreFile(copy, "test-password"), privateKey);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

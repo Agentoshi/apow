@@ -56,8 +56,15 @@ function subscriptionCliEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return next;
 }
 
+/** Claude Code's own subscription login when it comes from the environment (`claude setup-token`). Never passed to other tools. */
+const CLAUDE_LOGIN_ENV_KEYS = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"];
+
 export function claudeSubscriptionEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return subscriptionCliEnv(base);
+  const next = subscriptionCliEnv(base);
+  for (const key of CLAUDE_LOGIN_ENV_KEYS) {
+    if (base[key]) next[key] = base[key];
+  }
+  return next;
 }
 
 export function codexSubscriptionEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

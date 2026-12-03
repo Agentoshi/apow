@@ -167,8 +167,8 @@ const patterns: Array<{
     test: (m) => m.includes("SMHL solve failed"),
     classify: () => ({
       category: "llm",
-      userMessage: "LLM failed to solve the SMHL challenge after 5 attempts",
-      recovery: "Try a different model (gpt-4o-mini recommended) or check your LLM API key",
+      userMessage: "The AI failed to solve the SMHL challenge after 5 attempts",
+      recovery: "With the default BlockRun AI: check the wallet has a little USDC for the paid fallback and that today's x402 budget isn't used up (`apow policy show`). With your own provider: check its API key or model",
     }),
   },
   {

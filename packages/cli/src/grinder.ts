@@ -33,6 +33,16 @@ interface WorkerParams {
   startNonce: string;
 }
 
+/**
+ * At or below this many expected hashes, any laptop CPU finds a nonce in well under a second,
+ * so a paid remote GPU only adds a fee and a network round trip.
+ */
+export const LOCAL_GRIND_MAX_EXPECTED_HASHES = 1n << 16n;
+
+export function isLowDifficulty(target: bigint): boolean {
+  return target > 0n && (2n ** 256n) / target <= LOCAL_GRIND_MAX_EXPECTED_HASHES;
+}
+
 function hexToBytes(hex: string): Uint8Array {
   const h = hex.startsWith("0x") ? hex.slice(2) : hex;
   const bytes = new Uint8Array(h.length / 2);

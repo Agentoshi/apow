@@ -15,7 +15,7 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Documentation
 
-The canonical protocol documentation lives in `../apow-core/docs`. Synchronize
+The canonical protocol documentation lives in `packages/core/docs`. Synchronize
 it into `src/content/docs` before building:
 
 ```bash

@@ -62,7 +62,18 @@ function hasLocalCli(command: string, env: NodeJS.ProcessEnv): boolean {
 
 function hasClaudeSubscriptionAuth(): boolean {
   const result = runLocalCliCheck("claude", ["auth", "status"], claudeSubscriptionEnv());
-  return result.passed && /claude\.ai|subscription/i.test(result.output);
+  return result.passed && isClaudeSubscriptionStatus(result.output);
+}
+
+/** Older Claude Code prints "claude.ai"/"subscription"; newer prints JSON with an OAuth login. */
+export function isClaudeSubscriptionStatus(output: string): boolean {
+  if (/claude\.ai|subscription/i.test(output)) return true;
+  try {
+    const status = JSON.parse(output) as { loggedIn?: unknown; authMethod?: unknown };
+    return status.loggedIn === true && (status.authMethod === "oauth_token" || status.authMethod === "claude.ai");
+  } catch {
+    return false;
+  }
 }
 
 function hasCodexSubscriptionAuth(): boolean {
@@ -368,7 +379,9 @@ export async function runPreflight(level: PreflightLevel): Promise<void> {
     const healthUrl = grindUrl.replace(/\/grind$/, "/health");
     const grinderIsRequired = !config.allowLocalFallbackWithX402;
     try {
-      const resp = await fetch(healthUrl, { signal: AbortSignal.timeout(5000) });
+      // The service can take a few seconds to answer after idling; try twice before failing.
+      let resp = await fetch(healthUrl, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      if (!resp?.ok) resp = await fetch(healthUrl, { signal: AbortSignal.timeout(15_000) });
       if (resp.ok) {
         const host = new URL(grindUrl).hostname;
         results.push({ label: `GrindProxy: ${host} (dynamic pricing)`, passed: true });

@@ -6,7 +6,7 @@ The public site: landing page, `/mine` assistant guide, the docs rendered from `
 
 - `web-landing` renders the hero and links to `/mine`.
 - `web-docs` renders every docs page and its navigation.
-- `web-skill` serves `/skill.md`, identical to `packages/cli/skill.md`.
+- `web-skill` serves `/skill.md`, identical to `packages/cli/skill.md`; all six assistant routes require recoverable wallets and label managed Cloud Mining as unreleased.
 - `web-mine` renders the assistant guide.
 
 ## How to get to it (user POV)
@@ -24,6 +24,7 @@ Preconditions:
 - **Routes.** Curl `/`, `/mine/`, `/docs/`, `/docs/protocol/mining/` and `/skill.md`. All return 200.
 - **Landing.** Run `node $V/cdp.mjs http://127.0.0.1:8793/ /tmp/apow-verify/evidence/website/home "waitFor(() => document.querySelector('h1')?.innerText.includes('Proof of Work'))" "document.querySelectorAll('a[href^=\"/mine\"]').length > 0"`. Both PASS.
 - **Docs navigation.** Run the docs command in `../SKILL.md`. The `Mining` page renders and `click('Docs')` lands on `/docs/`.
+- **Assistant recovery guidance.** Open `/docs/technical/assistants/`; verify all six profiles, the off-device restore requirement, and the unreleased Cloud Mining notice. The skill must not authorize mining wallets in assistant cloud VMs or claim that CLI 0.12.3 has `verify-backup`.
 - **Skill file.** `curl -s http://127.0.0.1:8793/skill.md | shasum` equals `shasum < $REPO/packages/cli/skill.md`.
 
 ## Gotchas

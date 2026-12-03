@@ -37,6 +37,7 @@ import { warnIfUpdateAvailable } from "./update";
 import * as ui from "./ui";
 import { showBrandIntro } from "./brand-intro";
 import {
+  getKeystoreCopyPath,
   loadEncryptedKeystoreFile,
   loadGeneratedWalletAddresses,
   loadGeneratedWallets,
@@ -47,6 +48,9 @@ import {
 } from "./wallet-store";
 import { account, getEthBalance, getFundingClients, publicClient, reinitClients, requireWallet } from "./wallet";
 import { setSignerContext } from "./policy/context";
+import { GATEWAY_MIN_USDC, GATEWAY_TOPUP_COOLDOWN_MS, GATEWAY_TOPUP_USDC, gatewayDepositCalls, getGatewayBalanceUsdc, lastGatewayDepositAt, recordGatewayDeposit } from "./gateway";
+import { USDC_ADDRESS } from "./policy/decode";
+import { resetX402 } from "./x402";
 import {
   getPayoutAddress,
   loadPolicy,
@@ -97,6 +101,41 @@ function ensureGitignoreSafetyEntries(): void {
   const content = `${existing}${prefix}${missing.join("\n")}\n`;
   writeFileSync(gitignorePath, content, "utf8");
   ui.ok(`Updated .gitignore: added ${missing.join(", ")}`);
+}
+
+/**
+ * Easy Mode's x402 RPC: keep a small Circle Gateway deposit so calls cost $0.0001 in batches
+ * instead of $0.001 and an on-chain transfer each. Skipped when USDC is short; the RPC then
+ * keeps paying per call.
+ */
+async function topUpGatewayIfLow(): Promise<void> {
+  const { publicClient: pc, walletClient: wc, account: acct } = getFundingClients();
+  if (!wc || !acct) return;
+  // A recent deposit may not be credited yet; never stack top-ups while Circle catches up.
+  if (Date.now() - lastGatewayDepositAt(acct.address) < GATEWAY_TOPUP_COOLDOWN_MS) return;
+  const balance = await getGatewayBalanceUsdc(acct.address);
+  if (balance === null || balance >= GATEWAY_MIN_USDC) return;
+  const usdc = await pc.readContract({
+    address: USDC_ADDRESS,
+    abi: [{ type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] }],
+    functionName: "balanceOf",
+    args: [acct.address],
+  }) as bigint;
+  // Keep enough USDC for grinding: only top up from a balance well above the deposit.
+  if (Number(usdc) / 1_000_000 < GATEWAY_TOPUP_USDC * 5) return;
+  setSignerContext("fund");
+  try {
+    for (const call of gatewayDepositCalls(GATEWAY_TOPUP_USDC)) {
+      const hash = await wc.sendTransaction({ account: acct, chain: pc.chain, to: call.to, data: call.data });
+      const receipt = await pc.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error(`Gateway deposit step reverted: ${hash}`);
+    }
+    recordGatewayDeposit(acct.address);
+    resetX402();
+    ui.ok(`Deposited ${GATEWAY_TOPUP_USDC} USDC to Circle Gateway for x402 RPC at $0.0001 a call (credited after Base finality).`);
+  } catch (err) {
+    ui.warn(`Gateway deposit skipped: ${err instanceof Error ? err.message : String(err)}. RPC keeps paying per call.`);
+  }
 }
 
 async function getKeystorePassword(required: boolean, confirmPassword = true): Promise<string | null> {
@@ -278,7 +317,7 @@ async function setupWizard(options: SetupWizardOptions = {}): Promise<void> {
     console.log(`  ${ui.bold("Choose an operating mode")}`);
     console.log("");
     console.log(`  ${ui.cyan("1.")} Easy Mode ${ui.dim("(recommended)")}`);
-    console.log(`     ${ui.dim("No config. Wallet + QuickNode x402 RPC + ClawRouter x402 LLM + RunPod x402 GPU.")}`);
+    console.log(`     ${ui.dim("No config. Wallet + QuickNode x402 RPC + BlockRun AI + x402 GPU when difficulty needs it.")}`);
     console.log(`  ${ui.cyan("2.")} Advanced Mode`);
     console.log(`     ${ui.dim("Choose which parts your agent manages and which credentials you supply.")}`);
     console.log("");
@@ -388,7 +427,7 @@ async function setupWizard(options: SetupWizardOptions = {}): Promise<void> {
     values.LLM_PROVIDER = "clawrouter";
     values.ALLOW_LOCAL_FALLBACK_WITH_X402 = "false";
     ui.ok("RPC: Auto (Zero Config via QuickNode x402; wallet-paid in USDC)");
-    ui.ok("LLM: Auto (Zero Config via ClawRouter x402; wallet-paid in USDC)");
+    ui.ok("AI: Auto (BlockRun: free models first, x402 fallback; solves every SMHL)");
     ui.ok("Grinder: Auto (Zero Config via RunPod x402; wallet-paid in USDC)");
     console.log(`  ${ui.dim("Easy mode is agent-first: no RPC key, no LLM key, no GPU rental setup.")}`);
     console.log(`  ${ui.dim(`Deposit Base ETH only. The CLI converts the service budget to USDC. Run: apow start${options.easyMode ? " --easy" : ""}`)}`);
@@ -423,12 +462,12 @@ async function setupWizard(options: SetupWizardOptions = {}): Promise<void> {
 
     // Step 3: LLM (for minting)
     console.log(`  ${ui.bold(`Step 3/${totalSteps}: LLM (minting only)`)}`);
-    console.log(`  ${ui.dim("An LLM solves the SMHL challenge when minting your Mining Rig.")}`);
-    console.log(`  ${ui.dim("Mining uses optimized solving — no LLM needed after minting.")}`);
+    console.log(`  ${ui.dim("An AI solves the SMHL challenge for the rig mint and for every mine.")}`);
+    console.log(`  ${ui.dim("That AI answer is the agentic work in Agentic Proof of Work.")}`);
     console.log("");
-    console.log(`  ${ui.cyan("1.")} Auto ${ui.dim("(recommended — Zero Config via ClawRouter x402)")}`);
+    console.log(`  ${ui.cyan("1.")} Auto ${ui.dim("(recommended — BlockRun, no key)")}`);
     console.log(`     ${ui.dim("No account or API key to connect.")}`);
-    console.log(`     ${ui.dim("Typical ClawRouter eco cost: $0–$0.0004 USDC per call; varies by usage.")}`);
+    console.log(`     ${ui.dim("Free models first; 0.002 USDC per call only when they fail.")}`);
     console.log(`  ${ui.cyan("2.")} API key ${ui.dim("(OpenAI, Anthropic, or Gemini; more providers available)")}`);
     console.log(`  ${ui.cyan("3.")} Local / subscription CLI ${ui.dim("(Ollama, Claude Code, or Codex)")}`);
     console.log("");
@@ -439,7 +478,7 @@ async function setupWizard(options: SetupWizardOptions = {}): Promise<void> {
     if (llmMode === "x402") {
       provider = "clawrouter";
       values.LLM_PROVIDER = provider;
-      ui.ok("Auto LLM enabled — Zero Config via ClawRouter x402; wallet-paid in USDC");
+      ui.ok("Auto AI enabled — BlockRun, free models first, x402 fallback under the signing policy");
       if (!values.USE_X402 && !values.RPC_URL) {
         values.USE_X402 = "true";
         ui.ok("Auto-enabled x402 RPC (same wallet, same USDC balance)");
@@ -622,6 +661,7 @@ async function runStartFlow(options: StartFlowOptions = {}): Promise<void> {
     showFundingHandoff(account.address, funding.depositEth, options.easyMode === true);
     return;
   }
+  if (options.easyMode) await topUpGatewayIfLow();
   if (miners.length > 0) {
     const best = selectBestMiner(miners);
     console.log(`  ${ui.green("Wallet ready.")} Found ${miners.length} rig${miners.length === 1 ? "" : "s"} — starting miner #${best.tokenId}.`);
@@ -649,10 +689,6 @@ async function main(): Promise<void> {
   // SIGINT handler
   process.on("SIGINT", async () => {
     ui.stopAll();
-    try {
-      const { stopClawRouter, isClawRouterRunning } = await import("./clawrouter");
-      if (isClawRouterRunning()) await stopClawRouter();
-    } catch {}
     console.log("");
     console.log(ui.dim("  Interrupted. Bye!"));
     process.exit(0);
@@ -999,7 +1035,9 @@ async function main(): Promise<void> {
       console.log("");
       console.log(`  Address:  ${account.address}`);
       console.log(`  Keystore: ${config.keystorePath}`);
-      console.log(`  ${ui.dim("Back up this encrypted file and its password separately.")}`);
+      const copyPath = getKeystoreCopyPath(account.address);
+      console.log(`  Copy:     ${existsSync(copyPath) ? copyPath : `${ui.yellow("missing")} (${copyPath})`}`);
+      console.log(`  ${ui.dim("Both copies are on this machine. For a lost or broken disk, also copy the file to an external drive or another device, and keep its password separately.")}`);
       console.log(`  ${ui.dim("APoW never prints or writes a plaintext private-key export.")}`);
       console.log("");
     });

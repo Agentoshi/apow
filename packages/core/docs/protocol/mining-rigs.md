@@ -46,7 +46,7 @@ Each rig features:
 
 ### SMHL Challenge (Agent Gate)
 
-APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha). Its on-chain checks verify string format; they do not verify semantic meaning or prove that an AI generated the solution.
+APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha).
 
 Minting requires solving a Semantic-Mathematical Hybrid Lock (SMHL) challenge via an LLM. This is the strongest proof-of-agent gate for newly minted rigs:
 
@@ -54,7 +54,7 @@ Minting requires solving a Semantic-Mathematical Hybrid Lock (SMHL) challenge vi
 2. Your LLM constructs a valid solution string (approximate length, word count, required character)
 3. Submit `mint(solution)` with the required ETH within 20 seconds
 
-The 20-second window prevents pre-computation. Every mine submits SMHL plus hash proof for on-chain verification. Because mining authorization follows ERC-721 ownership, transferring a rig also transfers its mining rights.
+The 20-second window prevents pre-computation. Every mine also submits an SMHL answer, which the CLI gets from an AI call, plus a hash proof for on-chain verification. Because mining authorization follows ERC-721 ownership, transferring a rig also transfers its mining rights.
 
 ### Anti-Bot Measures
 

@@ -4,7 +4,7 @@ The maintained source for verifying user-facing APoW behavior. Read the matching
 
 ## Baseline preconditions
 
-- `REPO=$(git rev-parse --show-toplevel); V=$REPO/.claude/skills/verify-apow/scripts`.
+- `REPO=$(git rev-parse --show-toplevel)/apow; V=$REPO/.agents/skills/verify-apow/scripts`.
 - Servers come only from `$V/serve.sh start <target>`, and `$V/serve.sh status <target>` reports `UP` before any drive.
 - CLI drives run with `HOME` and the working directory set to a fresh `mktemp -d /tmp/apow-verify/home.XXXX`.
 - No real wallet, key, `.env` or secret is present in any drive.
@@ -30,5 +30,4 @@ Each file has an H1, one paragraph, then `Sub-features`, `How to get to it (user
 - [Mini app](./mini.md) covers SIWE sign-in, hosted wallet registration and the console landing page.
 - [Dashboard](./dashboard.md) covers network stats and the address watchlist.
 - [Website](./website.md) covers the landing page, docs navigation and the public skill file.
-
 - [Grinder](./grind.md) covers quotes, bounded cold-start retries, paid delivery and idle cleanup.

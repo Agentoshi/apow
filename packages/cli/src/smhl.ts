@@ -351,33 +351,59 @@ async function requestQwenSolutionForModel(prompt: string, model: string): Promi
   return response.choices[0]?.message.content ?? "";
 }
 
-async function requestClawRouterSolution(prompt: string, model: string): Promise<string> {
-  const { ensureClawRouter, getClawRouterBaseUrl } = await import("./clawrouter");
+const BLOCKRUN_API = "https://blockrun.ai/api/v1";
+/** BlockRun's free models answer without payment in about half a second. */
+const BLOCKRUN_FREE_MODELS = ["nvidia/nemotron-3.5-bolt", "nvidia/nemotron-3.5-lightning"];
+/** If the free models keep failing: the cheapest paid model, 0.002 USDC a call, signed under the policy. */
+const BLOCKRUN_PAID_MODEL = "google/gemini-2.5-flash-lite";
+/** BlockRun's x402 payee on Base. A demand to pay anyone else, or more than the max, is never signed. */
+const BLOCKRUN_PAYEE = "0xe9030014F5DAe217d0A152f02A043567b16c1aBf";
+const BLOCKRUN_MAX_ATOMIC_USDC = 10_000n; // 0.01 USDC
+let _blockRunPaidFetch: typeof fetch | null = null;
 
+async function blockRunPaidFetch(): Promise<typeof fetch> {
+  if (_blockRunPaidFetch) return _blockRunPaidFetch;
   const signer = getSigner();
-  if (!signer) {
-    throw new Error("ClawRouter requires an unlocked wallet signer.");
-  }
-  await ensureClawRouter(signer.unsafeRawKeyFor("clawrouter"));
+  if (!signer) throw new Error("BlockRun x402 requires an unlocked wallet signer.");
+  const { x402Client, wrapFetchWithPayment } = await import("@x402/fetch");
+  const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
+  const client = new x402Client();
+  // The guarded account: every payment also passes the signing policy's caps.
+  registerExactEvmScheme(client, { signer: signer.account });
+  // x402Client is re-exported from @x402/core 2.8, which has registerPolicy; the CJS types lag behind.
+  (client as unknown as { registerPolicy(p: (v: number, r: unknown[]) => unknown[]): void }).registerPolicy((_version, requirements) => requirements.filter((r) => {
+    const req = r as { network?: string; payTo?: string; amount?: string; maxAmountRequired?: string };
+    let amount: bigint;
+    try { amount = BigInt(req.amount ?? req.maxAmountRequired ?? "-1"); } catch { return false; }
+    return req.network === "eip155:8453"
+      && req.payTo?.toLowerCase() === BLOCKRUN_PAYEE.toLowerCase()
+      && amount > 0n && amount <= BLOCKRUN_MAX_ATOMIC_USDC;
+  }));
+  _blockRunPaidFetch = wrapFetchWithPayment(fetch, client) as typeof fetch;
+  return _blockRunPaidFetch;
+}
 
-  const client = new OpenAI({
-    apiKey: "x402",
-    baseURL: `${getClawRouterBaseUrl()}/v1`,
-  });
+/** The model for this attempt: free first, paid from the third attempt, or the one the user set. */
+export function blockRunModelFor(attempt: number, configured: string): string {
+  if (configured && configured !== "auto" && configured !== "blockrun/eco") return configured;
+  return attempt <= 2 ? BLOCKRUN_FREE_MODELS[(attempt - 1) % BLOCKRUN_FREE_MODELS.length] : BLOCKRUN_PAID_MODEL;
+}
 
+async function requestBlockRunSolution(prompt: string, model: string, attempt: number, signal?: AbortSignal): Promise<string> {
+  const chosen = blockRunModelFor(attempt, model);
+  // Free models go out on plain fetch, so they can never trigger a payment. No client retries:
+  // each retry through x402 would sign another payment.
+  const paid = !BLOCKRUN_FREE_MODELS.includes(chosen);
+  const client = new OpenAI({ apiKey: "x402", baseURL: BLOCKRUN_API, maxRetries: 0, fetch: paid ? await blockRunPaidFetch() : fetch });
   const response = await client.chat.completions.create({
-    model,
+    model: chosen,
     temperature: 0.7,
+    max_tokens: 120,
     messages: [
-      {
-        role: "system",
-        content:
-          "You generate short lowercase word sequences that match exact constraints. Return only the words separated by spaces. Nothing else.",
-      },
+      { role: "system", content: SMHL_SYSTEM_PROMPT },
       { role: "user", content: prompt },
     ],
-  }, { timeout: 15_000 });
-
+  }, { timeout: 15_000, signal });
   return response.choices[0]?.message.content ?? "";
 }
 
@@ -492,7 +518,7 @@ function describeProvider(provider: LlmProvider): string {
     : provider === "codex"
       ? "Codex"
       : provider === "clawrouter"
-        ? "ClawRouter"
+        ? "BlockRun (x402)"
         : provider;
 }
 
@@ -511,7 +537,7 @@ function isPermanentProviderError(message: string): boolean {
     || normalized.includes("enoent");
 }
 
-async function requestProviderSolution(provider: LlmProvider, prompt: string): Promise<string> {
+async function requestProviderSolution(provider: LlmProvider, prompt: string, attempt = 1, signal?: AbortSignal): Promise<string> {
   const model = resolveModelForProvider(provider);
   switch (provider) {
     case "anthropic":
@@ -529,48 +555,17 @@ async function requestProviderSolution(provider: LlmProvider, prompt: string): P
     case "qwen":
       return requestQwenSolutionForModel(prompt, model);
     case "clawrouter":
-      return requestClawRouterSolution(prompt, model);
+      return requestBlockRunSolution(prompt, model, attempt, signal);
     case "openai":
     default:
       return requestOpenAiSolutionForModel(prompt, model);
   }
 }
 
-/**
- * Solve SMHL challenge algorithmically (no LLM needed).
- * On-chain _verifySMHL only checks: totalLength ±5, charValue anywhere, wordCount ±2.
- * Generates a valid solution in microseconds.
- */
-export function solveSmhlAlgorithmic(challenge: SmhlChallenge): string {
-  const requiredChar = String.fromCharCode(challenge.charValue);
-  const targetWords = challenge.wordCount;
-  const targetLen = challenge.totalLength;
-  const spaces = targetWords - 1;
-  const letterBudget = targetLen - spaces;
-
-  if (letterBudget <= 0 || targetWords <= 0) {
-    return requiredChar.repeat(targetLen);
-  }
-
-  const baseWordLen = Math.floor(letterBudget / targetWords);
-  const extraChars = letterBudget - baseWordLen * targetWords;
-
-  const words: string[] = [];
-  for (let i = 0; i < targetWords; i++) {
-    const len = Math.max(1, baseWordLen + (i < extraChars ? 1 : 0));
-    if (i === 0) {
-      words.push(requiredChar + "a".repeat(len - 1));
-    } else {
-      words.push("a".repeat(len));
-    }
-  }
-
-  return words.join(" ");
-}
-
 export async function solveSmhlChallenge(
   challenge: SmhlChallenge,
   onAttempt?: (attempt: number) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   const providers = resolveProviderOrder();
   let providerIndex = 0;
@@ -578,13 +573,15 @@ export async function solveSmhlChallenge(
   let lastIssues = "provider did not return a valid response";
 
   for (let attempt = 1; attempt <= 5; attempt += 1) {
+    // A newer challenge replaced this one: stop before making (and maybe paying for) another call.
+    if (signal?.aborted) throw new Error("SMHL solve cancelled: the challenge changed");
     if (onAttempt) onAttempt(attempt);
 
     while (providerIndex < providers.length) {
       const provider = providers[providerIndex];
       const prompt = buildSmhlPrompt(challenge, feedback);
       try {
-        const raw = await requestProviderSolution(provider, prompt);
+        const raw = await requestProviderSolution(provider, prompt, attempt, signal);
         const sanitized = sanitizeResponse(raw);
         const adjusted = adjustSolution(sanitized, challenge);
         const issues = validateSmhlSolution(adjusted, challenge);

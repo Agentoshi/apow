@@ -3,9 +3,9 @@ import type { Address, Hex } from "viem";
 import { getAddress, parseEther } from "viem";
 
 import { config } from "../config";
-import { calldataSelector, isPermitTypedData, parseEip3009, parseErc20Approve, parseErc20Transfer, SELECTORS, SWAP_ROUTER02, USDC_ADDRESS } from "./decode";
+import { calldataSelector, CIRCLE_GATEWAY_WALLET, isPermitTypedData, QUICKNODE_X402_PAYEE, RPC_CREDIT_BUNDLE_USDC, parseEip3009, parseErc20Approve, parseErc20Transfer, parseGatewayDeposit, SELECTORS, SWAP_ROUTER02, swapRecipients, USDC_ADDRESS } from "./decode";
 import { policyPath } from "./paths";
-import { spentTodayUsdc } from "./spend-ledger";
+import { paymentsToday, spentTodayUsdc } from "./spend-ledger";
 import type { SignerContext } from "./context";
 
 export type PolicyMode = "enforce" | "warn" | "off";
@@ -59,6 +59,8 @@ export interface TxEvaluationRequest {
   to?: Address | null;
   value?: bigint;
   data?: Hex;
+  /** EIP-7702 delegations carried by the transaction. The CLI never needs one. */
+  authorizationList?: readonly unknown[];
   context: SignerContext;
 }
 
@@ -208,6 +210,10 @@ export function evaluateTx(req: TxEvaluationRequest): Verdict {
     return deny(policy, "contract creation not allowed", "APoW CLI never needs to deploy contracts.");
   }
 
+  if (req.authorizationList && req.authorizationList.length > 0) {
+    return { verdict: "deny", rule: "eip7702-authorization-denied", hint: "APoW CLI never delegates the wallet's code.", kind: "other" };
+  }
+
   if (data === "0x") {
     if ((req.context === "sweep" || req.context === "wallet-fund") && value <= parseEther(policy.maxEthTransferEth)) {
       return allow(policy, "eth-transfer-cap", "eth-send");
@@ -245,10 +251,27 @@ export function evaluateTx(req: TxEvaluationRequest): Verdict {
     return allow(policy, "usdc-approve-swaprouter", "fund-swap");
   }
 
+  // A small Circle Gateway deposit pays Easy Mode's x402 RPC at $0.0001 a call. Bounded by the
+  // per-request cap, and only in the funding step.
+  const gatewayCap = BigInt(Math.round(policy.x402.maxPerRequestUsdc * 1_000_000));
+  if (approve && lower(to) === lower(USDC_ADDRESS) && lower(approve.spender) === lower(CIRCLE_GATEWAY_WALLET) && req.context === "fund") {
+    return approve.amount <= gatewayCap
+      ? allow(policy, "usdc-approve-gateway", "fund-swap")
+      : deny(policy, "gateway-approve-cap", `Gateway approvals are capped at ${policy.x402.maxPerRequestUsdc} USDC.`, "fund-swap");
+  }
+  const deposit = parseGatewayDeposit(data);
+  if (deposit && lower(to) === lower(CIRCLE_GATEWAY_WALLET) && lower(deposit.token) === lower(USDC_ADDRESS) && value === 0n && req.context === "fund") {
+    return deposit.amount <= gatewayCap
+      ? allow(policy, "gateway-deposit", "fund-swap")
+      : deny(policy, "gateway-deposit-cap", `Gateway deposits are capped at ${policy.x402.maxPerRequestUsdc} USDC.`, "fund-swap");
+  }
+
   if (lower(to) === lower(SWAP_ROUTER02) && req.context === "fund" && value <= parseEther(policy.maxSwapEth)) {
-    if (selector === SELECTORS.exactInputSingle || selector === SELECTORS.multicall) {
+    const recipients = swapRecipients(data);
+    if (recipients && recipients.every((r) => lower(r) === lower(req.account) || lower(r) === lower(SWAP_ROUTER02))) {
       return allow(policy, "swaprouter-fund", "fund-swap");
     }
+    return deny(policy, "swap-recipient-denied", "Funding swaps may only pay this wallet or the router (for unwrapping).", "fund-swap");
   }
 
   return deny(policy, `unknown-call-${selector}`, "Only APoW mining, minting, configured sweeps, and bounded funding swaps are allowed.");
@@ -263,8 +286,22 @@ export function evaluateTypedData(req: TypedDataEvaluationRequest): Verdict {
   if (!payment) {
     return deny(policy, "typed-data-denied", "Only USDC EIP-3009 x402 payment signatures are allowed.");
   }
-  if (payment.usdc > policy.x402.maxPerRequestUsdc) {
+  const chainId = (req.parameters as { domain?: { chainId?: unknown } }).domain?.chainId;
+  if (chainId !== undefined && Number(chainId) !== config.chain.id) {
+    return deny(policy, "x402-wrong-chain", `Payments are signed only for chain ${config.chain.id}.`);
+  }
+  // One exception to the per-request cap: one RPC credit bundle a day, paid to QuickNode itself.
+  // A per-request cap of 0 still switches x402 off entirely.
+  const overCap = payment.usdc > policy.x402.maxPerRequestUsdc;
+  const rpcCredits = overCap
+    && policy.x402.maxPerRequestUsdc > 0
+    && lower(payment.payee) === lower(QUICKNODE_X402_PAYEE)
+    && payment.usdc <= RPC_CREDIT_BUNDLE_USDC;
+  if (overCap && !rpcCredits) {
     return deny(policy, "x402-per-request-cap", `Payment ${payment.usdc} USDC exceeds ${policy.x402.maxPerRequestUsdc} USDC.`);
+  }
+  if (rpcCredits && paymentsToday(req.account, QUICKNODE_X402_PAYEE, policy.x402.maxPerRequestUsdc) > 0) {
+    return deny(policy, "rpc-credits-daily", "One RPC credit bundle per day; already bought today.");
   }
   const spent = spentTodayUsdc(req.account);
   if (spent + payment.usdc > policy.x402.dailyUsdc) {

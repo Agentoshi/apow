@@ -6,7 +6,8 @@ Use the [mining skill](../skill.md) for the pinned CLI and complete setup flow.
 
 ## Choose the wallet host first
 
-All assistant mining uses **Easy Mode**, including x402 remote GPU grinding.
+All assistant mining uses **Easy Mode**: an AI call on every mine, CPU grinding at
+low difficulty, and x402 remote GPU grinding when difficulty is higher.
 The runner still signs payments and Base transactions. A cloud GPU service does
 not preserve a wallet or keep the signing runner alive.
 
@@ -21,7 +22,7 @@ so a wallet can accumulate rewards that cannot be swept. It is a long-lived vaul
 
 Direct Easy Mode is an explicit user choice on the user's own trusted computer.
 Require a supported execution tool, Node 20+, outbound HTTPS, host-local signing,
-a proven off-device restore, permitted execution, and a reliable stop mechanism.
+a verified local recovery, permitted execution, and a reliable stop mechanism.
 A secret manager prevents password disclosure in chat; it does not remove signing
 authority from an assistant that can run code beside the unlocked signer.
 
@@ -45,7 +46,7 @@ Platform restrictions and payment approvals continue to apply.
 
 Confirm that commands run on the user's selected computer, rather than the bot's
 own computer. A historical successful CLI run does not prove durable custody.
-Check version, independent restore, one runner, and stop/restart on the selected
+Check version, `wallet verify-recovery`, one runner, and stop/restart on the selected
 host. Status routines must not create extra wallets or duplicate miners.
 
 ### ChatGPT dots
@@ -89,20 +90,22 @@ OpenClaw, Hermes, Claude Code, Codex, Manus, Cowork, and Perplexity must meet th
 same wallet-host and recovery rules. A product name does not establish where a
 command executes. Use an existing, user-approved trusted computer; do not rent a
 server or create an assistant-cloud wallet as a fallback. In this assistant guide,
-all supported paths use x402 grinding, never an automatic CPU/GPU fallback.
+all supported paths use Easy Mode grinding (CPU at low difficulty, x402 remote
+GPU above it), never a separate local GPU setup.
 
 ## Recovery before funding
 
-CLI 0.12.3 `wallet verify-recovery` proves a fresh-process unlock of the same
-address. It does **not** prove off-device backup. The proposed
-`wallet verify-backup` command is not implemented in that release.
+The wallet lives on the user's machine: the CLI keeps the encrypted wallet and a
+second encrypted copy in a separate local folder (`apow wallet backup` shows both).
+Nothing goes to a server or a cloud backup. Copying the encrypted file to an
+external drive or another device is the user's choice, not a requirement.
 
-Before presenting a funding handoff, the user must restore an encrypted backup on
-a separate trusted device using independently recoverable unlock material. Verify
-the same address; record only the address and outcome. A temp folder on the same
-host or an unconfirmed sync folder is insufficient. Keep backup and unlock material
-separate, outside chat and the repository. If the restore fails, repair the same
-wallet and stop before funding; never create a replacement to skip the check.
+Before presenting a funding handoff, run `wallet verify-recovery`: it proves a
+fresh-process unlock of the same address. Record only the address and outcome.
+Keep the password outside chat and the repository. If the check fails, repair the
+same wallet and stop before funding; never create a replacement to skip the check.
+Tell the user once that losing the machine or its disk loses the wallet unless they
+kept an outside copy.
 
 After recovery and explicit spending approval, the CLI requests Base ETH only,
 using its current funding quote. It retains gas and converts the service budget

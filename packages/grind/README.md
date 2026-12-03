@@ -1,6 +1,6 @@
 # GrindProxy — x402 GPU Grinding Service
 
-Open-source, x402 payment-gated GPU nonce grinding for APoW mining. Any agent sends `{challenge, target, address}` and gets back a valid nonce, paying with USDC via [x402](https://x402.org). No accounts, no SSH, no API keys.
+Open-source, x402 payment-gated GPU nonce grinding for APoW mining. Any agent sends `{challenge, target, address}` and gets back a valid nonce, paying with USDC via [x402](https://x402.org). No accounts, no SSH, no API keys. The CLI calls it only when difficulty is above 2^16 expected hashes; below that it finds the nonce on the CPU.
 
 ## Architecture
 
@@ -15,7 +15,7 @@ CF Worker (grind.apow.io)           ← @x402/hono middleware
   │  1. First request → 402 with payment requirements
   │  2. Client signs USDC authorization
   │  3. Retry with payment → verify → dispatch to GPU
-  │  4. Return nonce + timing headers
+  │  4. Return nonce + timing headers (challenge moved on: 409, never settled)
   │  5. Settle payment on-chain
   │  6. Persist request economics to D1 (no payment headers or signatures)
   │  7. Cron kill-switch purges/pauses leaked RunPod capacity every minute
@@ -24,7 +24,7 @@ CF Worker (grind.apow.io)           ← @x402/hono middleware
 RunPod Serverless (GPU backend)     ← Docker: grinder-cuda binary
   │  POST /runsync  {input: {challenge, target, address}}
   │  Returns: {nonce, elapsed}
-  │  Target live: `workersMin=0`, `workersMax=1`, `workersStandby=0`, `idleTimeout=5`
+  │  Target live: `workersMin=0`, `workersMax=1`, `workersStandby=0`, `idleTimeout=60`, FlashBoot
   │  Paused: `workersMax=0` and Worker returns 503 before x402
 ```
 
@@ -42,20 +42,20 @@ Where:
 - `effective_floor = max(configured_floor, computed_cold_start_floor)`
 - pricing inputs are configured via Worker vars, not in-memory metrics, so the initial 402 and paid retry always agree
 
-Default conservative assumptions:
+Shipped assumptions (`worker/wrangler.toml`), which give $0.240 per grind at today's target:
 - Worker cost: `$1.25/hr` (above current official 4090 PRO flex pricing)
 - Effective hashrate: `20 GH/s`
 - Startup overhead: `120s`
-- Post-job idle tail: `5s`
+- Post-job idle tail: `60s` (the GPU stays warm for the next job, with FlashBoot)
 - Time buffer: `1.25x`
 - Container disk: `20 GB` at `$0.10/GB/month`
 - Failed-job allowance: `100%` of the timeout path
 - Failure timeout priced at: `300s`
 - Settlement gas: `$0.001`
 - Cloudflare + observability overhead: `$0.0002`
-- Markup: `1.5x`
-- Minimum gross margin: `$0.002` or `20%`, whichever is higher
-- Configured floor: `$0.301`
+- Markup: `1.002x`
+- Minimum gross margin: `$0.0005` or `0.2%`, whichever is higher
+- Configured floor: `$0.001`; the cold-start cost sets the effective floor
 
 Hard cost-safety rules:
 - `workersMin` must be `0`
@@ -72,6 +72,8 @@ Hard cost-safety rules:
 Useful endpoints:
 - `GET /health` — current pricing inputs, reference quote, and in-memory revenue counters
 - `GET /price?target=0x...` — request-specific quote for a given mining target
+- `POST /grind` — x402-paid grind, or one grind from a prepaid credit pack; a challenge that went stale returns 409 and is not charged
+- `POST /credits` — x402-paid pack of 2-10 grinds; a pack switches on only after its USDC transfer is on chain
 - `GET /ops/economics` — live RunPod config/health plus explicit `safe_to_serve` / blocking reasons
 - `GET /ops/ledger?limit=20` — D1 economics totals and recent non-sensitive request rows
 
@@ -115,13 +117,10 @@ wrangler secret put RPC_URL           # Private Base RPC for settlement + audits
 # Optional: override pricing assumptions if your fleet differs
 # wrangler.toml [vars]:
 #   RUNPOD_AUTOPAUSE_ENABLED = "true"
-#   RUNPOD_GPU_IDS = "ADA_24"
-#   RUNPOD_TEMPLATE_ID = "<RUNPOD_TEMPLATE_ID>"
-#   RUNPOD_GPU_COUNT = "1"
 #   RUNPOD_WORKER_COST_PER_HOUR_USD = "1.25"
 #   RUNPOD_HASHRATE_HPS = "20000000000"
 #   RUNPOD_STARTUP_OVERHEAD_SECS = "120"
-#   RUNPOD_POST_JOB_IDLE_SECS = "5"
+#   RUNPOD_POST_JOB_IDLE_SECS = "60"
 #   RUNPOD_MIN_BILLABLE_SECS = "1"
 #   RUNPOD_TIME_BUFFER_MULTIPLIER = "1.25"
 #   RUNPOD_CONTAINER_DISK_GB = "20"
@@ -132,12 +131,12 @@ wrangler secret put RPC_URL           # Private Base RPC for settlement + audits
 #   SETTLEMENT_GAS_USD = "0.001"
 #   CLOUDFLARE_OVERHEAD_USD = "0.0001"
 #   OBSERVABILITY_OVERHEAD_USD = "0.0001"
-#   PRICE_MARKUP = "1.5"
-#   PRICE_FLOOR_USD = "0.301"
+#   PRICE_MARKUP = "1.002"
+#   PRICE_FLOOR_USD = "0.001"
 #   PRICE_ROUNDING_USD = "0.001"
 #   PRICE_REFERENCE_COMPUTE_SECS = "15"
-#   MIN_GROSS_MARGIN_USD = "0.002"
-#   MIN_GROSS_MARGIN_PCT = "0.20"
+#   MIN_GROSS_MARGIN_USD = "0.0005"
+#   MIN_GROSS_MARGIN_PCT = "0.002"
 #   REQUIRE_ECONOMICS_DB = "true"
 #   REQUIRE_SPLIT_WALLETS = "true"
 
@@ -202,13 +201,13 @@ The CLI automatically handles x402 payments — when the server returns 402, the
   "avg_grind_time": 12.345,
   "avg_queue_time": 0.05,
   "quoted_revenue_usd": 0.217,
-  "price": "$0.301",
+  "price": "$0.240",
   "pricing": {
     "mode": "deterministic-per-request",
     "runpod_worker_cost_per_hour_usd": 1.25,
     "runpod_hashrate_hps": 20000000000,
-    "minimum_safe_price_usd": 0.301,
-    "reference_price_usd": 0.301
+    "minimum_safe_price_usd": 0.24,
+    "reference_price_usd": 0.24
   }
 }
 ```

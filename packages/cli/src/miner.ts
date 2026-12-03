@@ -11,11 +11,11 @@ import { detectMiners, formatHashpower, rarityLabels, selectBestMiner } from "./
 import { classifyError } from "./errors";
 import { txUrl } from "./explorer";
 import type { GrindResult } from "./grinder";
-import { grindNonceParallel } from "./grinder";
-import { getGrindUrl, grindNonceHttp, isHttpGrinderConfigured } from "./grinder-http";
+import { grindNonceParallel, isLowDifficulty } from "./grinder";
+import { getGrindUrl, GrindBusyError, GrindStaleError, grindNonceHttp, isHttpGrinderConfigured } from "./grinder-http";
 import { detectGrinders, grinderLabel, grindNonceNative, hasNativeGrinders } from "./grinder-native";
 import type { GrinderInfo } from "./grinder-native";
-import { normalizeSmhlChallenge, solveSmhlAlgorithmic, validateSmhlSolution } from "./smhl";
+import { normalizeSmhlChallenge, solveSmhlChallenge, type SmhlChallenge } from "./smhl";
 import { maybeAutoSweep } from "./sweep";
 import * as ui from "./ui";
 import { account as walletAccount, getEthBalance, publicClient, requireWallet } from "./wallet";
@@ -24,9 +24,17 @@ const agentCoinAbi = agentCoinAbiJson as Abi;
 const miningAgentAbi = miningAgentAbiJson as Abi;
 
 const MAX_CONSECUTIVE_FAILURES = 10;
+// A busy remote GPU refuses before payment; wait it out for up to about 10 minutes.
+const MAX_BUSY_RETRIES = 60;
+// Stale replies in a row before giving up: losing that many races means something is wrong.
+const MAX_STALE_STREAK = 50;
+const STALE_RETRY_DELAY_MS = 1_000;
 const RETRY_DELAY_MS = 2_000;
 const RETRY_JITTER_MS = 500;
 const MAX_MINE_GAS_UNITS = 400_000n;
+// A mine uses about 100k gas, more on a difficulty adjustment; unused gas is refunded.
+const FAST_MINE_GAS = 250_000n;
+const FEE_CACHE_MS = 30_000;
 const MIN_MINE_GAS_RESERVE_WEI = parseEther("0.0002");
 const MINE_GAS_RESERVE_CACHE_MS = 30_000;
 const NEXT_BLOCK_POLL_MS = 1_500;
@@ -302,9 +310,27 @@ async function showStartupBanner(tokenId: bigint): Promise<StartupContext> {
   };
 }
 
+interface AiSolve { answer: Promise<string>; cancel(): void }
+
+/** Starts the AI call for one SMHL challenge. Cancel it when the challenge changes. */
+function solveSmhlWithAi(challenge: SmhlChallenge): AiSolve {
+  const started = process.hrtime();
+  const controller = new AbortController();
+  const answer = solveSmhlChallenge(challenge, undefined, controller.signal).then((solution) => {
+    console.log(`  ${ui.dim(`SMHL solved by AI (${elapsedSeconds(started).toFixed(1)}s)`)}`);
+    return solution;
+  });
+  answer.catch(() => undefined); // awaited before submit; a challenge change may drop it first
+  return { answer, cancel: () => controller.abort() };
+}
+
 export async function startMining(tokenId: bigint, options: MiningOptions = {}): Promise<void> {
   const { account, walletClient } = requireWallet();
   let consecutiveFailures = 0;
+  let busyRetries = 0;
+  let fastNonce: number | null = null;
+  let feeCache: { at: number; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } | null = null;
+  let staleStreak = 0;
   let successfulMines = 0;
   let mineCount = 0;
   let runningTotal = (await publicClient.readContract({
@@ -459,15 +485,10 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
       let [challengeNumber, target] = [miningChallenge[0], miningChallenge[1]];
       const smhl = normalizeSmhlChallenge(miningChallenge[2]);
 
-      // Solve SMHL algorithmically (sub-millisecond)
-      const smhlStart = process.hrtime();
-      let smhlSolution = solveSmhlAlgorithmic(smhl);
-      const smhlIssues = validateSmhlSolution(smhlSolution, smhl);
-      if (smhlIssues.length > 0) {
-        throw new Error(`SMHL generation failed: ${smhlIssues.join(", ")}`);
-      }
-      const smhlElapsed = elapsedSeconds(smhlStart);
-      console.log(`  ${ui.dim(`SMHL solved (${(smhlElapsed * 1000).toFixed(1)}ms)`)}`);
+      // Proof of agentic work: every mine's SMHL answer comes from an AI call. It runs while the
+      // nonce grinds, so it costs time only when the grind is faster than the AI.
+      let smhlSolution = solveSmhlWithAi(smhl);
+      let smhlAnswer = "";
 
 
       // Grind nonce — x402 GPU is preferred for agent-first easy mode.
@@ -482,7 +503,9 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
 
       while (!grind) {
         const abortController = new AbortController();
-        const nonceSpinner = ui.spinner(`Grinding nonce (${modeLabel})...`);
+        // At low difficulty the user's own CPU finds a nonce at once: skip the paid remote GPU.
+        const grindHere = useHttpGrind && isLowDifficulty(target);
+        const nonceSpinner = ui.spinner(`Grinding nonce (${grindHere ? "CPU, low difficulty" : modeLabel})...`);
 
         // Background staleness checker
         let staleTimer: NodeJS.Timeout | null = null;
@@ -524,7 +547,9 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
             scheduleStaleCheck();
           }, staleCheckMs);
         };
-        scheduleStaleCheck();
+        // With only the remote GPU, the grind service checks the challenge itself and never charges
+        // for a stale one. Aborting its request mid-flight would cut its cleanup and refund short.
+        if (!x402OnlyMode) scheduleStaleCheck();
 
         try {
           // Race all available grinders — first valid nonce wins
@@ -549,7 +574,7 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
             );
           }
 
-          if (useHttpGrind) {
+          if (useHttpGrind && !grindHere) {
             grinders.push(
               Promise.race([
                 grindNonceHttp(challengeNumber, target, account.address, grindUrl, account, abortController.signal),
@@ -573,7 +598,7 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
           }
 
           // JS fallback is disabled by default when x402 grinding is active.
-          if (useJsFallback) {
+          if (useJsFallback || grindHere) {
             grinders.push(
               Promise.race([
                 grindNonceParallel({
@@ -612,14 +637,16 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
           const khs = grind.hashrate > 0 ? (grind.hashrate / 1000).toFixed(0) : "?";
           nonceSpinner.stop(`Nonce found (${grind.elapsed.toFixed(1)}s${grind.hashrate > 0 ? `, ${khs}k H/s` : ""})`);
 
-          // Final stale check: a challenge can change between the periodic
-          // poll and transaction submission, which would make the SMHL stale.
+          // Wait for the AI answer, then check the challenge right before submitting: another
+          // miner's mine during the AI call changes the SMHL puzzle and the answer would revert.
+          smhlAnswer = await smhlSolution.answer;
           const latestChallenge = await readMiningChallenge();
           if (latestChallenge[0] !== challengeNumber) {
             staleRestarts++;
             [challengeNumber, target] = [latestChallenge[0], latestChallenge[1]];
             const freshSmhl = normalizeSmhlChallenge(latestChallenge[2]);
-            smhlSolution = solveSmhlAlgorithmic(freshSmhl);
+            smhlSolution.cancel();
+            smhlSolution = solveSmhlWithAi(freshSmhl);
             console.log(`  ${ui.dim("Challenge changed before submit — re-grinding fresh nonce...")}`);
             grind = null;
             continue;
@@ -631,7 +658,8 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
             const freshChallenge = await readMiningChallenge();
             [challengeNumber, target] = [freshChallenge[0], freshChallenge[1]];
             const freshSmhl = normalizeSmhlChallenge(freshChallenge[2]);
-            smhlSolution = solveSmhlAlgorithmic(freshSmhl);
+            smhlSolution.cancel();
+            smhlSolution = solveSmhlWithAi(freshSmhl);
             console.log(`  ${ui.dim("SMHL re-solved, grinding fresh challenge...")}`);
             if (staleRestarts >= 3 && staleRestarts % 3 === 0) {
               ui.warn(`Challenge has gone stale ${staleRestarts} times — grinder may be too slow for current difficulty.`);
@@ -652,13 +680,38 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
       let txHash: `0x${string}` | undefined;
       let receipt: { status: string; blockNumber: bigint } | undefined;
       try {
-        txHash = await walletClient.writeContract({
-          address: config.agentCoinAddress,
-          abi: agentCoinAbi,
-          account,
-          functionName: "mine",
-          args: [grind.nonce, smhlSolution, tokenId],
-        });
+        if (x402OnlyMode) {
+          // Easy Mode pays per RPC call, so send with a known gas limit, nonce and fees: one
+          // eth_sendRawTransaction instead of estimate + nonce + fee lookups before every mine.
+          if (fastNonce === null) fastNonce = await publicClient.getTransactionCount({ address: account.address, blockTag: "pending" });
+          if (!feeCache || Date.now() - feeCache.at > FEE_CACHE_MS) feeCache = { at: Date.now(), ...(await publicClient.estimateFeesPerGas()) };
+          try {
+            txHash = await walletClient.writeContract({
+              address: config.agentCoinAddress,
+              abi: agentCoinAbi,
+              account,
+              functionName: "mine",
+              args: [grind.nonce, smhlAnswer, tokenId],
+              gas: FAST_MINE_GAS,
+              nonce: fastNonce,
+              maxFeePerGas: feeCache.maxFeePerGas,
+              maxPriorityFeePerGas: feeCache.maxPriorityFeePerGas,
+            });
+            fastNonce += 1;
+          } catch (sendErr) {
+            fastNonce = null; // re-read the nonce next time
+            feeCache = null;
+            throw sendErr;
+          }
+        } else {
+          txHash = await walletClient.writeContract({
+            address: config.agentCoinAddress,
+            abi: agentCoinAbi,
+            account,
+            functionName: "mine",
+            args: [grind.nonce, smhlAnswer, tokenId],
+          });
+        }
         txSpinner.update("Waiting for confirmation...");
         receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
         if (receipt.status === "reverted") {
@@ -702,7 +755,23 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
       await maybeAutoSweep(successfulMines);
 
       consecutiveFailures = 0;
+      busyRetries = 0;
+      staleStreak = 0;
     } catch (error) {
+      if (error instanceof GrindStaleError && staleStreak < MAX_STALE_STREAK) {
+        // Another miner won this block. Start over on the new challenge after a short pause;
+        // a long streak means we and the service disagree on the challenge, so stop.
+        staleStreak += 1;
+        console.log(`  ${ui.dim(`${error.message} [${staleStreak}/${MAX_STALE_STREAK}]`)}`);
+        await sleep(STALE_RETRY_DELAY_MS);
+        continue;
+      }
+      if (error instanceof GrindBusyError && busyRetries < MAX_BUSY_RETRIES) {
+        busyRetries += 1;
+        console.log(`  ${ui.dim(`${error.message} [${busyRetries}/${MAX_BUSY_RETRIES}]`)}`);
+        await sleep(error.retryAfterMs);
+        continue;
+      }
       const classified = classifyError(error);
 
       if (classified.category === "fatal" || classified.category === "setup") {

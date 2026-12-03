@@ -27,7 +27,7 @@ export default function MinePage() {
   const [assistantIndex, setAssistantIndex] = useState(0);
   const assistant = ASSISTANTS[assistantIndex];
   const guide = `https://apow.io/docs/technical/assistants${assistant.anchor ? `#${assistant.anchor}` : ""}`;
-  const miningInstructions = `Read https://apow.io/skill.md and ${guide}${assistant.anchor ? ` for ${assistant.name}` : ""}. Use Easy Mode to mine AGENT with remote GPU grinding. Check secure wallet recovery and your runner's persistence before funding. Give me one Base ETH deposit quote; convert the service budget to USDC automatically and keep the same wallet across retries. Use my approved budget, never rent a VPS or enable local CPU fallback by default, and report the first confirmed mining transaction. If this runtime cannot persist or unlock securely, explain that limit before asking for funds.`;
+  const miningInstructions = `Read https://apow.io/skill.md and ${guide}${assistant.anchor ? ` for ${assistant.name}` : ""}. Use Easy Mode to mine AGENT: an AI call answers each mine's SMHL puzzle, the CPU grinds at low difficulty and the remote GPU when it is higher. Check secure wallet recovery and your runner's persistence before funding. Give me one Base ETH deposit quote; convert the service budget to USDC automatically and keep the same wallet across retries. Use my approved budget, never rent a VPS, and report the first confirmed mining transaction. If this runtime cannot persist or unlock securely, explain that limit before asking for funds.`;
 
   const copyToClipboard = () => {
     navigator.clipboard.writeText(miningInstructions);

@@ -23,19 +23,17 @@ import {
   registerExactEvmScheme,
 } from "@x402/evm/exact/facilitator";
 import { toFacilitatorEvmSigner } from "@x402/evm";
-import { createWalletClient, createPublicClient, getAddress, http } from "viem";
+import { createWalletClient, createPublicClient, decodeEventLog, encodeFunctionData, getAddress, http, keccak256, parseAbiItem } from "viem";
+import type { Abi } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { publicActions } from "viem";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 
 interface Env {
   RUNPOD_ENDPOINT: string;
   RUNPOD_API_KEY: string;
   RUNPOD_AUTOPAUSE_ENABLED?: string;
-  RUNPOD_GPU_IDS?: string;
-  RUNPOD_TEMPLATE_ID?: string;
-  RUNPOD_GPU_COUNT?: string;
   SERVICE_WALLET: string;
   FACILITATOR_PRIVATE_KEY: string;
   REQUIRE_SPLIT_WALLETS?: string;
@@ -47,6 +45,8 @@ interface Env {
   RUNPOD_HASHRATE_HPS?: string;
   RUNPOD_STARTUP_OVERHEAD_SECS?: string;
   RUNPOD_POST_JOB_IDLE_SECS?: string;
+  /** RunPod FlashBoot mode for fast cold starts: OFF, FLASHBOOT or PRIORITY_FLASHBOOT. */
+  RUNPOD_FLASHBOOT?: string;
   RUNPOD_MIN_BILLABLE_SECS?: string;
   RUNPOD_TIME_BUFFER_MULTIPLIER?: string;
   RUNPOD_CONTAINER_DISK_GB?: string;
@@ -94,8 +94,10 @@ const TWO_POW_256 = 2n ** 256n;
 const SECONDS_PER_30_DAY_MONTH = 30 * 24 * 60 * 60;
 const RUNPOD_4090_PRO_FLEX_COST_PER_HOUR_USD = 0.00031 * 3600;
 
+// RunPod's v2 API reports GPU pools (ADA_24) rather than card names. ADA_24
+// is priced as its most expensive card, the 4090 PRO.
 const KNOWN_GPU_FLEX_COST_PER_HOUR_USD: Array<{ pattern: RegExp; cost: number }> = [
-  { pattern: /4090/i, cost: RUNPOD_4090_PRO_FLEX_COST_PER_HOUR_USD },
+  { pattern: /^ADA_24$|4090/i, cost: RUNPOD_4090_PRO_FLEX_COST_PER_HOUR_USD },
   { pattern: /A4000|A4500|RTX 4000/i, cost: 0.00016 * 3600 },
   { pattern: /L4|A5000|3090/i, cost: 0.00019 * 3600 },
   { pattern: /L40|L40S|6000 Ada/i, cost: 0.00053 * 3600 },
@@ -234,6 +236,12 @@ type WalletSplitAssessment = {
 
 type RunpodSafetyOptions = {
   allowPausedAutostart?: boolean;
+  /**
+   * Our own previous paid job ended moments ago and no paid job is running in the ledger.
+   * RunPod's health counters lag a few seconds behind, so a busy or warm worker then is
+   * that job's tail, already priced in, not capacity burning without a payer.
+   */
+  ownJobTail?: boolean;
 };
 
 type RunpodCapacityLease = {
@@ -330,18 +338,8 @@ function runpodAutopauseEnabled(env: Partial<Env>): boolean {
   return parseEnvBoolean(env.RUNPOD_AUTOPAUSE_ENABLED, true);
 }
 
-function getRunpodCapacityGpuIds(env: Partial<Env>, config: RunpodEndpointConfig): string | null {
-  if (env.RUNPOD_GPU_IDS) return env.RUNPOD_GPU_IDS;
-  if (config.gpuTypeIds?.some((gpuTypeId) => /4090/i.test(gpuTypeId))) {
-    return "ADA_24";
-  }
-  return null;
-}
-
-function canAutostartRunpod(env: Partial<Env>, config: RunpodEndpointConfig): boolean {
-  return runpodAutopauseEnabled(env)
-    && Boolean(env.RUNPOD_TEMPLATE_ID ?? config.templateId)
-    && Boolean(getRunpodCapacityGpuIds(env, config));
+function canAutostartRunpod(env: Partial<Env>): boolean {
+  return runpodAutopauseEnabled(env);
 }
 
 function getMaxKnownGpuFlexCostPerHourUsd(gpuTypeIds: string[] | undefined): number | null {
@@ -543,11 +541,11 @@ async function fetchRunpodTelemetry(env: Env): Promise<RunpodTelemetry> {
   }
   const authHeader = { Authorization: `Bearer ${env.RUNPOD_API_KEY}` };
   const [config, health] = await Promise.all([
-    fetchJsonWithTimeout<RunpodEndpointConfig>(
-      `https://rest.runpod.io/v1/endpoints/${endpointId}`,
+    fetchJsonWithTimeout<RunpodV2Endpoint>(
+      `${RUNPOD_API_V2}/serverless/${endpointId}`,
       { headers: authHeader },
       4_000,
-    ),
+    ).then(fromRunpodV2Endpoint),
     fetchJsonWithTimeout<RunpodEndpointHealth>(
       `${env.RUNPOD_ENDPOINT}/health`,
       { headers: authHeader },
@@ -581,6 +579,48 @@ async function fetchRunpodJobStatus(env: Env, jobId: string, signal: AbortSignal
   );
 }
 
+// RunPod retired REST v1 (rest.runpod.io) on 2026-11-15. v2 PATCH changes only
+// the fields sent: never send templateId, which would re-apply the template and
+// roll out new workers.
+const RUNPOD_API_V2 = "https://api.runpod.io/v2";
+
+type RunpodV2Endpoint = {
+  id: string;
+  name: string;
+  workers?: { min?: number; max?: number; idleTimeout?: number };
+  scaling?: { type?: string; queueDelay?: number; requestCount?: number };
+  gpu?: { pools?: string[]; count?: number } | null;
+  flashboot?: string;
+  timeout?: number;
+};
+
+export function fromRunpodV2Endpoint(endpoint: RunpodV2Endpoint): RunpodEndpointConfig {
+  return {
+    id: endpoint.id,
+    name: endpoint.name,
+    workersMin: endpoint.workers?.min ?? 0,
+    workersMax: endpoint.workers?.max ?? 0,
+    idleTimeout: endpoint.workers?.idleTimeout,
+    scalerType: endpoint.scaling?.type,
+    scalerValue: endpoint.scaling?.queueDelay ?? endpoint.scaling?.requestCount,
+    gpuCount: endpoint.gpu?.count,
+    gpuTypeIds: endpoint.gpu?.pools,
+    flashboot: endpoint.flashboot === undefined ? undefined : endpoint.flashboot !== "OFF",
+    executionTimeoutMs: endpoint.timeout,
+  };
+}
+
+export function buildRunpodCapacityPatch(env: Partial<Env>, _config: RunpodEndpointConfig, workersMax: number) {
+  const pricing = getPricingConfig(env);
+  const flashboot = env.RUNPOD_FLASHBOOT?.trim().toUpperCase();
+  return {
+    // The worker stays warm for the priced idle tail, so a miner's next grind skips the cold start.
+    workers: { min: 0, max: workersMax, idleTimeout: Math.round(pricing.postJobIdleSecs) },
+    timeout: Math.round(pricing.failureTimeoutSecs * 1000),
+    ...(flashboot === "OFF" || flashboot === "FLASHBOOT" || flashboot === "PRIORITY_FLASHBOOT" ? { flashboot } : {}),
+  };
+}
+
 async function setRunpodWorkerCapacity(
   env: Env,
   config: RunpodEndpointConfig,
@@ -590,67 +630,20 @@ async function setRunpodWorkerCapacity(
   if (!endpointId) {
     throw new Error("Could not parse RunPod endpoint ID from RUNPOD_ENDPOINT");
   }
-  const templateId = env.RUNPOD_TEMPLATE_ID ?? config.templateId;
-  const gpuIds = getRunpodCapacityGpuIds(env, config);
-  if (!templateId) {
-    throw new Error("RUNPOD_TEMPLATE_ID is required to change RunPod capacity");
-  }
-  if (!gpuIds) {
-    throw new Error("RUNPOD_GPU_IDS is required to change RunPod capacity for this GPU type");
-  }
-
-  const input = {
-    id: endpointId,
-    name: config.name ?? "apow-grind",
-    templateId,
-    gpuIds,
-    workersMin: 0,
-    workersMax,
-    idleTimeout: config.idleTimeout ?? 5,
-    scalerType: config.scalerType ?? "QUEUE_DELAY",
-    scalerValue: config.scalerValue ?? 4,
-    gpuCount: parseEnvNumber(env.RUNPOD_GPU_COUNT, config.gpuCount ?? 1),
-    executionTimeoutMs: Math.round(getPricingConfig(env).failureTimeoutSecs * 1000),
-  };
-  const response = await fetchJsonWithTimeout<{
-    data?: { saveEndpoint?: RunpodEndpointConfig };
-    errors?: Array<{ message?: string }>;
-  }>(
-    "https://api.runpod.io/graphql",
+  const updated = await fetchJsonWithTimeout<RunpodV2Endpoint>(
+    `${RUNPOD_API_V2}/serverless/${endpointId}`,
     {
-      method: "POST",
+      method: "PATCH",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${env.RUNPOD_API_KEY}`,
       },
-      body: JSON.stringify({
-        query: `mutation SaveEndpoint($input: EndpointInput!) {
-          saveEndpoint(input: $input) {
-            id
-            name
-            workersMin
-            workersMax
-            workersStandby
-            idleTimeout
-            scalerType
-            scalerValue
-            templateId
-            gpuCount
-          }
-        }`,
-        variables: { input },
-      }),
+      body: JSON.stringify(buildRunpodCapacityPatch(env, config, workersMax)),
     },
     10_000,
   );
-  if (response.errors?.length) {
-    throw new Error(response.errors.map((error) => error.message ?? "RunPod GraphQL error").join("; "));
-  }
-  if (!response.data?.saveEndpoint) {
-    throw new Error("RunPod capacity update returned no endpoint");
-  }
   cachedRunpodTelemetry = null;
-  return response.data.saveEndpoint;
+  return fromRunpodV2Endpoint(updated);
 }
 
 async function acquireRunpodCapacityLease(env: Env): Promise<RunpodCapacityLease> {
@@ -672,19 +665,10 @@ async function acquireRunpodCapacityLease(env: Env): Promise<RunpodCapacityLease
 }
 
 async function releaseRunpodCapacityLease(env: Env, lease: RunpodCapacityLease | null): Promise<void> {
-  if (!lease?.resumed || !runpodAutopauseEnabled(env)) return;
-  try {
-    const pausedConfig = await setRunpodWorkerCapacity(env, lease.config, 0);
-    logGrindEvent({
-      event: "runpod_capacity_pause",
-      workersMax: pausedConfig.workersMax,
-      workersStandby: pausedConfig.workersStandby,
-    });
-  } catch (err) {
-    logGrindEvent({
-      event: "runpod_capacity_pause_failed",
-      error: err instanceof Error ? err.message : String(err),
-    });
+  // Keep capacity warm for the next paid grind. RunPod scales the worker to zero after the
+  // priced idle timeout, and runRunpodLeakCleanup pauses capacity once no paid job is recent.
+  if (lease?.resumed && runpodAutopauseEnabled(env)) {
+    logGrindEvent({ event: "runpod_capacity_kept_warm", idleTimeoutSecs: getPricingConfig(env).postJobIdleSecs });
   }
 }
 
@@ -787,6 +771,10 @@ function getObservedFailureRate(jobs: RunpodEndpointHealth["jobs"] | undefined):
   return failed / total;
 }
 
+function isRunpodTailReason(reason: string): boolean {
+  return reason.startsWith("RunPod already has ") || reason.startsWith("RunPod has ");
+}
+
 function isRunpodPendingStatus(status: string | undefined): boolean {
   return status === "IN_QUEUE" || status === "IN_PROGRESS";
 }
@@ -800,11 +788,16 @@ function assessRunpodSafety(
   const jobs = runpod.health.jobs ?? {};
   const workers = runpod.health.workers ?? {};
   const activeJobs = (jobs.inQueue ?? 0) + (jobs.inProgress ?? 0);
-  if (activeJobs > 0) {
+  const billableWorkers = (workers.initializing ?? 0) + (workers.ready ?? 0) + (workers.running ?? 0);
+  // Our own last job can account for at most one job and one worker's worth of lag.
+  const tailWaived = options.ownJobTail === true
+    && activeJobs <= 1
+    && billableWorkers <= Math.max(1, runpod.config.workersMax ?? 0);
+  if (activeJobs > 0 && !tailWaived) {
     reasons.push(`RunPod already has ${activeJobs} queued/in-progress job(s); refusing new paid requests until capacity is clear`);
   }
   const billableWorkersWithoutPaidJob = (workers.initializing ?? 0) + (workers.ready ?? 0) + (workers.running ?? 0);
-  if (activeJobs === 0 && billableWorkersWithoutPaidJob > 0) {
+  if (activeJobs === 0 && billableWorkersWithoutPaidJob > 0 && !tailWaived) {
     reasons.push(`RunPod has ${billableWorkersWithoutPaidJob} initializing/ready/running worker(s) without an active paid job`);
   }
   if ((runpod.config.workersMin ?? 0) > 0) {
@@ -883,6 +876,149 @@ function buildEconomicsWarnings(
     warnings.push(`RUNPOD_WORKER_COST_PER_HOUR_USD=${pricing.workerCostPerHourUsd} is below current 4090 PRO flex pricing ${RUNPOD_4090_PRO_FLEX_COST_PER_HOUR_USD.toFixed(3)}/hr`);
   }
   return warnings;
+}
+
+// Base confirms in ~2s, but a transfer can sit pending for longer and still
+// mine. Ten lookups spread over 90s, one subrequest each.
+const SETTLEMENT_RECEIPT_DELAYS_MS = [1_000, 2_000, 3_000, 5_000, 8_000, 12_000, 15_000, 20_000, 24_000];
+
+export async function waitForSettlementReceipt<R extends { status: string }>(
+  getReceipt: (hash: `0x${string}`) => Promise<R>,
+  hash: `0x${string}`,
+  options: { rpcHost?: string; delaysMs?: number[] } = {},
+): Promise<R> {
+  const delays = options.delaysMs ?? SETTLEMENT_RECEIPT_DELAYS_MS;
+  let lastError: unknown;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await getReceipt(hash);
+    } catch (err) {
+      lastError = err;
+      const notFound = err instanceof Error && err.name === "TransactionReceiptNotFoundError";
+      if (!notFound) {
+        logGrindEvent({
+          event: "settlement_receipt_rpc_error",
+          attempt: attempt + 1,
+          hash,
+          rpcHost: options.rpcHost,
+          error: describeRpcError(err),
+        });
+      }
+    }
+    const delay = delays[attempt];
+    if (delay === undefined) break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  logGrindEvent({ event: "settlement_receipt_gave_up", hash, rpcHost: options.rpcHost, error: describeRpcError(lastError) });
+  throw lastError;
+}
+
+type SettlementClient = {
+  prepareTransactionRequest(args: { to: `0x${string}`; data: `0x${string}`; gas?: bigint }): Promise<unknown>;
+  signTransaction(request: never): Promise<`0x${string}`>;
+  sendRawTransaction(args: { serializedTransaction: `0x${string}` }): Promise<`0x${string}`>;
+};
+
+// The x402 library reports a payment as failed whenever its transfer call or
+// its receipt wait throws, even when the USDC transfer is already on its way
+// (Nov 6 and Nov 24 tests: client got 402 and no nonce, USDC moved). So the
+// broadcast and the wait are ours: sign once, remember the hash, send once,
+// and let the chain's receipt for that hash say whether the payment happened.
+// A broadcast error is never the verdict: providers answer 5xx, time out, or
+// return a JSON-RPC error after the node already took the transaction.
+// Nothing here ever signs or sends a second transfer. Two requests carrying
+// the same payment never get this far: see claimPayment.
+export function buildSettlementFacilitator(
+  client: SettlementClient,
+  getReceipt: (hash: `0x${string}`) => Promise<{ status: string }>,
+  options: { rpcHost?: string; delaysMs?: number[] } = {},
+) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const signer = toFacilitatorEvmSigner(client as any);
+  signer.writeContract = async (args) => {
+    const data = encodeFunctionData({ abi: args.abi as Abi, functionName: args.functionName, args: args.args });
+    const request = await client.prepareTransactionRequest({ to: args.address, data, ...(args.gas ? { gas: args.gas } : {}) });
+    const serializedTransaction = await client.signTransaction(request as never);
+    const hash = keccak256(serializedTransaction);
+    try {
+      await client.sendRawTransaction({ serializedTransaction });
+    } catch (err) {
+      logGrindEvent({ event: "settlement_broadcast_unconfirmed", hash, rpcHost: options.rpcHost, error: describeRpcError(err) });
+    }
+    return hash;
+  };
+  signer.waitForTransactionReceipt = (args) => waitForSettlementReceipt(getReceipt, args.hash, options);
+  const facilitator = new x402Facilitator();
+  registerExactEvmScheme(facilitator, {
+    signer,
+    networks: "eip155:8453",
+  });
+  // The library copies a thrown error's message into the 402 it returns to the
+  // client, and viem's messages carry the RPC URL.
+  const withoutRpcUrl = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+    try {
+      return await call(...args);
+    } catch (err) {
+      if (err instanceof Error) err.message = redactRpcUrls(err.message);
+      throw err;
+    }
+  };
+  return {
+    verify: withoutRpcUrl(facilitator.verify.bind(facilitator)),
+    settle: withoutRpcUrl(facilitator.settle.bind(facilitator)),
+    getSupported: async () => facilitator.getSupported(),
+  };
+}
+
+// One signed payment buys one grind. The claim is taken before the GPU runs,
+// so a replayed or concurrent copy of the same payment stops here: no second
+// grind, no second settlement racing the first.
+export function readPaymentClaim(header: string | undefined): { payer: string; nonce: string } | null {
+  if (!header) return null;
+  try {
+    const decoded = JSON.parse(atob(header)) as { payload?: Record<string, { from?: unknown; nonce?: unknown } | undefined> };
+    const auth = decoded.payload?.authorization ?? decoded.payload?.permit2Authorization;
+    if (typeof auth?.from !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(auth.from)) return null;
+    if (typeof auth.nonce !== "string" && typeof auth.nonce !== "number") return null;
+    return { payer: auth.from.toLowerCase(), nonce: String(auth.nonce).toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
+export async function claimPayment(
+  db: Pick<D1Database, "prepare">,
+  claim: { payer: string; nonce: string },
+  requestId: string,
+  now: string,
+): Promise<boolean> {
+  const written = await db.prepare(
+    "INSERT OR IGNORE INTO payment_claims (payer, auth_nonce, request_id, created_at) VALUES (?, ?, ?, ?)",
+  ).bind(claim.payer, claim.nonce, requestId, now).run();
+  return written.meta.changes === 1;
+}
+
+// Error text from viem can include the RPC URL, which may carry an API key.
+export function describeRpcError(err: unknown): string {
+  const e = err as { name?: string; code?: number; shortMessage?: string; message?: string; details?: string } | null;
+  const summary = e?.shortMessage ?? e?.message ?? String(err);
+  // viem's summary is generic ("Transaction creation failed"); `details` is what the node said.
+  const details = e?.details && !summary.includes(e.details) ? ` (${e.details})` : "";
+  const text = `${e?.name ?? "Error"}${e?.code !== undefined ? ` ${e.code}` : ""}: ${summary}${details}`;
+  return redactRpcUrls(text).replace(/\s+/g, " ").slice(0, 300);
+}
+
+function redactRpcUrls(text: string): string {
+  return text.replace(/https?:\/\/\S+/g, "<rpc-url>");
+}
+
+// Registrable domain only (e.g. "base.org"): names the provider, never a key.
+export function rpcProviderDomain(rpcUrl: string): string {
+  try {
+    return new URL(rpcUrl).hostname.split(".").slice(-2).join(".");
+  } catch {
+    return "unparseable";
+  }
 }
 
 function logGrindEvent(fields: Record<string, unknown>): void {
@@ -1091,6 +1227,173 @@ async function updateGrindLedgerRow(
   ).run();
 }
 
+const AGENT_COIN_ADDRESS = "0x12577CF0D8a07363224D6909c54C056A183e13b3" as const;
+const CHALLENGE_ABI = [{ type: "function", name: "challengeNumber", stateMutability: "view", inputs: [], outputs: [{ type: "bytes32" }] }] as const;
+
+/**
+ * Whether the miner's challenge is still the live one. Mining allows one mine per block, so a
+ * nonce for an old challenge is worthless; we never charge for one. Unknown (RPC error) is null.
+ */
+let cachedChallenge: { value: string; at: number } | null = null;
+const CHALLENGE_CACHE_MS = 2_000;
+
+export async function challengeIsCurrent(
+  env: Pick<Env, "RPC_URL">,
+  challenge: string,
+  read?: () => Promise<string>,
+): Promise<boolean | null> {
+  try {
+    if (read) return (await read()).toLowerCase() === challenge.toLowerCase();
+    const fresh = async () => {
+      const value = await createPublicClient({ chain: base, transport: http(getRpcUrl(env as Env), { retryCount: 0 }) })
+        .readContract({ address: AGENT_COIN_ADDRESS, abi: CHALLENGE_ABI, functionName: "challengeNumber" });
+      cachedChallenge = { value, at: Date.now() };
+      return value;
+    };
+    const cached = cachedChallenge && Date.now() - cachedChallenge.at < CHALLENGE_CACHE_MS ? cachedChallenge.value : null;
+    if (cached && cached.toLowerCase() === challenge.toLowerCase()) return true;
+    // A cache miss or mismatch is confirmed against the chain: the caller may simply be newer.
+    return (await fresh()).toLowerCase() === challenge.toLowerCase();
+  } catch (err) {
+    logGrindEvent({ event: "challenge_check_error", error: describeRpcError(err) });
+    return null;
+  }
+}
+
+function staleChallengeResponse(c: Context, stage: "before_payment" | "after_grind") {
+  c.header("Retry-After", "0");
+  return c.json({ error: "Challenge changed; mine the new one. Nothing was charged.", stale: true, stage, charged: false }, 409);
+}
+
+// ── Prepaid grind credits ────────────────────────────────────────────
+export const MAX_CREDIT_PACK = 10;
+const CREDIT_HEADER = "x-grind-credit";
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Records a pack under the hash of a token the client chose. It stays unsettled until USDC shows
+ * the payment's authorization nonce as used, so an unpaid pack never grinds.
+ */
+export async function issueCredits(
+  db: D1Database,
+  args: { tokenHash: string; payer: string; authNonce: string; grinds: number; unitPriceUsd: number; now: string; fromBlock: bigint },
+): Promise<boolean> {
+  const result = await db.prepare(`
+    INSERT OR IGNORE INTO grind_credits (token_hash, payer, grinds_total, grinds_left, unit_price_usd, created_at, updated_at, auth_nonce, settled, from_block)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+  `).bind(args.tokenHash.toLowerCase(), args.payer.toLowerCase(), args.grinds, args.grinds, args.unitPriceUsd, args.now, args.now, args.authNonce.toLowerCase(), Number(args.fromBlock)).run();
+  return Number(result.meta?.changes ?? 0) === 1;
+}
+
+export async function markCreditsSettled(db: D1Database, token: string, now: string): Promise<void> {
+  await db.prepare(`UPDATE grind_credits SET settled = 1, updated_at = ? WHERE token_hash = ?`).bind(now, await sha256Hex(token)).run();
+}
+
+/** Takes one credit atomically. False when the token is unknown or empty. */
+export async function spendCredit(db: D1Database, token: string, now: string): Promise<boolean> {
+  const result = await db.prepare(`
+    UPDATE grind_credits SET grinds_left = grinds_left - 1, updated_at = ?
+    WHERE token_hash = ? AND grinds_left > 0 AND settled = 1
+  `).bind(now, await sha256Hex(token)).run();
+  return Number(result.meta?.changes ?? 0) === 1;
+}
+
+/** Gives back a credit when the grind it paid for did not deliver a usable nonce. */
+export async function refundCredit(db: D1Database, token: string, now: string): Promise<void> {
+  await db.prepare(`
+    UPDATE grind_credits SET grinds_left = grinds_left + 1, updated_at = ?
+    WHERE token_hash = ? AND grinds_left < grinds_total
+  `).bind(now, await sha256Hex(token)).run();
+}
+
+export async function creditsLeft(db: D1Database, token: string): Promise<number | null> {
+  return (await creditInfo(db, token))?.left ?? null;
+}
+
+export type CreditInfo = {
+  left: number; total: number; unitPriceUsd: number; settled: boolean; payer: string;
+  authNonce: string | null; createdAt: string; fromBlock: number | null;
+};
+
+export async function creditInfo(db: D1Database, token: string): Promise<CreditInfo | null> {
+  const row = await db.prepare(`SELECT grinds_left, grinds_total, unit_price_usd, settled, payer, auth_nonce, created_at, from_block FROM grind_credits WHERE token_hash = ?`)
+    .bind(await sha256Hex(token)).first<{ grinds_left: number; grinds_total: number; unit_price_usd: number; settled: number; payer: string; auth_nonce: string | null; created_at: string; from_block: number | null }>();
+  return row
+    ? {
+      left: Number(row.grinds_left), total: Number(row.grinds_total), unitPriceUsd: Number(row.unit_price_usd),
+      settled: Number(row.settled) === 1, payer: row.payer, authNonce: row.auth_nonce, createdAt: row.created_at,
+      fromBlock: row.from_block === null ? null : Number(row.from_block),
+    }
+    : null;
+}
+
+const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as const;
+const AUTHORIZATION_USED = parseAbiItem("event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)");
+const USDC_TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
+/** A pack whose payment never shows on chain within this time is dead. */
+export const CREDIT_SETTLE_WINDOW_MS = 15 * 60_000;
+
+/**
+ * Did the pack payment actually move? USDC must show AuthorizationUsed for the payer's nonce and,
+ * in that same transaction, a Transfer of at least `minAtomic` from the payer to the service wallet.
+ * A cancelled authorization emits AuthorizationCanceled and moves nothing, so it never counts.
+ */
+export async function paymentSettledOnChain(
+  client: { getLogs: (args: never) => Promise<Array<{ transactionHash: `0x${string}` | null }>>; getTransactionReceipt: (args: { hash: `0x${string}` }) => Promise<{ status: string; logs: Array<{ address: string; topics: readonly string[]; data: string }> }> },
+  args: { payer: string; authNonce: string; fromBlock: bigint; serviceWallet: string; minAtomic: bigint },
+): Promise<boolean> {
+  const used = await client.getLogs({
+    address: BASE_USDC, event: AUTHORIZATION_USED,
+    args: { authorizer: args.payer as `0x${string}`, nonce: args.authNonce as `0x${string}` },
+    fromBlock: args.fromBlock, toBlock: "latest",
+  } as never);
+  for (const log of used) {
+    if (!log.transactionHash) continue;
+    const receipt = await client.getTransactionReceipt({ hash: log.transactionHash });
+    if (receipt.status !== "success") continue;
+    for (const l of receipt.logs) {
+      if (l.address.toLowerCase() !== BASE_USDC.toLowerCase()) continue;
+      try {
+        const t = decodeEventLog({ abi: [USDC_TRANSFER], data: l.data as `0x${string}`, topics: l.topics as [`0x${string}`, ...`0x${string}`[]] });
+        if (t.args.from.toLowerCase() === args.payer.toLowerCase()
+          && t.args.to.toLowerCase() === args.serviceWallet.toLowerCase()
+          && t.args.value >= args.minAtomic) return true;
+      } catch { /* another event */ }
+    }
+  }
+  return false;
+}
+
+/** A credit covers a grind only if that grind costs no more than the price the pack was bought at. */
+export function creditCoversTarget(unitPriceUsd: number, target: bigint, pricing: PricingConfig): boolean {
+  return quotePriceFromTarget(target, pricing).priceUsd <= unitPriceUsd + 1e-9;
+}
+
+/** Seconds RunPod's health counters may lag behind a finished job. */
+const RUNPOD_TELEMETRY_LAG_SECS = 30;
+
+/**
+ * True when a paid job ended within the idle tail plus telemetry lag and none is running.
+ * Lets back-to-back paid requests through while RunPod still reports the last one.
+ */
+export async function inOwnJobTail(env: Env, pricing: PricingConfig, nowMs = Date.now()): Promise<boolean> {
+  if (!env.ECONOMICS_DB) return false;
+  const tailStart = new Date(nowMs - (pricing.postJobIdleSecs + RUNPOD_TELEMETRY_LAG_SECS) * 1000).toISOString();
+  const activeCutoff = new Date(nowMs - (pricing.failureTimeoutSecs + pricing.postJobIdleSecs + 60) * 1000).toISOString();
+  const row = await env.ECONOMICS_DB.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM grind_economics WHERE status = 'paid_started' AND created_at >= ?) AS active,
+      (SELECT COUNT(*) FROM grind_economics
+        WHERE updated_at >= ?
+          AND (status = 'success' OR error = 'stale_challenge_after_compute')) AS recent
+  `).bind(activeCutoff, tailStart).first<{ active: number; recent: number }>();
+  return Number(row?.active ?? 0) === 0 && Number(row?.recent ?? 0) > 0;
+}
+
 async function countActivePaidRows(env: Env, cutoffIso: string): Promise<number> {
   if (!env.ECONOMICS_DB) return 0;
   const row = await env.ECONOMICS_DB.prepare(`
@@ -1168,8 +1471,11 @@ async function runRunpodLeakCleanup(env: Env, reason = "scheduled"): Promise<Run
     await markStalePaidRowsErrored(env, cutoffIso, "runpod_leak_cleanup_stale_paid_started");
   }
 
+  // A warm worker right after a paid job is the priced idle tail kept for the next grind.
+  const warmTail = stalePaidRows === 0 && activePaidRows === 0 && activeJobs <= 1
+    && await inOwnJobTail(env, pricing).catch(() => false);
   const shouldCleanup = stalePaidRows > 0
-    || (activePaidRows === 0 && (activeJobs > 0 || warmWorkers > 0 || capacityEnabled));
+    || (activePaidRows === 0 && !warmTail && (activeJobs > 0 || warmWorkers > 0 || capacityEnabled));
 
   if (!shouldCleanup) {
     return {
@@ -1295,7 +1601,7 @@ app.get("/ops/economics", async (c) => {
   const referenceQuote = quoteReferencePrice(pricing);
   try {
     const runpod = await fetchRunpodTelemetryCached(c.env, true);
-    const allowPausedAutostart = canAutostartRunpod(c.env, runpod.config);
+    const allowPausedAutostart = canAutostartRunpod(c.env);
     const safety = assessRunpodSafety(runpod, pricing, { allowPausedAutostart });
     const walletSplit = await assessWalletSplit(c.env);
     const warnings = [
@@ -1513,7 +1819,8 @@ app.get("/debug/rpc", async (c) => {
   const results: Record<string, unknown> = {};
   try {
     const rpcUrl = getRpcUrl(c.env);
-    results.rpcUrl = rpcUrl;
+    // Public endpoint: name the provider, never the URL (it can carry a key).
+    results.rpcProvider = rpcProviderDomain(rpcUrl);
     const pub = createPublicClient({ chain: base, transport: http(rpcUrl) });
     const blockNumber = await pub.getBlockNumber();
     results.blockNumber = blockNumber.toString();
@@ -1543,7 +1850,7 @@ app.get("/debug/rpc", async (c) => {
     results.ok = true;
   } catch (err) {
     results.ok = false;
-    results.error = err instanceof Error ? err.message : String(err);
+    results.error = describeRpcError(err);
   }
   return c.json(results);
 });
@@ -1567,6 +1874,11 @@ app.use("/grind", async (c, next) => {
   if ("error" in validated) {
     return c.json({ error: validated.error }, 400);
   }
+  // Only callers who are paying get the chain read; an unpaid request just gets the 402 offer.
+  const paying = !!(c.req.header("payment-signature") || c.req.header("x-payment") || c.req.header("x-grind-credit"));
+  if (paying && await challengeIsCurrent(c.env, validated.challenge) === false) {
+    return staleChallengeResponse(c, "before_payment");
+  }
 
   const pricing = getPricingConfig(c.env);
   let runpod: RunpodTelemetry;
@@ -1578,19 +1890,34 @@ app.use("/grind", async (c, next) => {
       detail: err instanceof Error ? err.message : String(err),
     }, 502);
   }
-  const safety = assessRunpodSafety(runpod, pricing, {
-    allowPausedAutostart: canAutostartRunpod(c.env, runpod.config),
+  let safety = assessRunpodSafety(runpod, pricing, {
+    allowPausedAutostart: canAutostartRunpod(c.env),
   });
+  if (!safety.safe && safety.reasons.every(isRunpodTailReason)) {
+    let ownJobTail = false;
+    try {
+      ownJobTail = await inOwnJobTail(c.env, pricing);
+    } catch (err) {
+      logGrindEvent({ event: "own_job_tail_check_failed", error: err instanceof Error ? err.message : String(err) });
+    }
+    if (ownJobTail) {
+      safety = assessRunpodSafety(runpod, pricing, { allowPausedAutostart: canAutostartRunpod(c.env), ownJobTail });
+      logGrindEvent({ event: "runpod_own_job_tail_allowed", endpointId: runpod.endpointId, safe: safety.safe });
+    }
+  }
   if (!safety.safe) {
     logGrindEvent({
       event: "billing_safety_block",
       endpointId: runpod.endpointId,
       reasons: safety.reasons,
     });
+    // Refused before any payment is requested. Clients may retry after a short wait.
+    c.header("Retry-After", "10");
     return c.json({
       error: "RunPod backend is in unsafe billing configuration",
       endpoint_id: runpod.endpointId,
       reasons: safety.reasons,
+      charged: false,
     }, 503);
   }
 
@@ -1608,6 +1935,49 @@ app.use("/grind", async (c, next) => {
     }, 503);
   }
 
+  // A prepaid credit replaces the per-grind payment. The handler spends it atomically.
+  const creditToken = c.req.header(CREDIT_HEADER)?.trim();
+  if (creditToken && c.env.ECONOMICS_DB) {
+    let info: CreditInfo | null;
+    try {
+      info = await creditInfo(c.env.ECONOMICS_DB, creditToken);
+    } catch {
+      // A ledger hiccup is not an empty pack: the client keeps its token and retries.
+      return c.json({ error: "Credit ledger is unavailable; nothing was spent", charged: false }, 503);
+    }
+    if (!info) return c.json({ error: "Unknown grind credit; buy a new pack", unknown: true, credits_left: 0, charged: false }, 402);
+    if (!info.settled) {
+      const expired = Date.now() - Date.parse(info.createdAt) > CREDIT_SETTLE_WINDOW_MS;
+      let settled = false;
+      try {
+        settled = !!info.authNonce && info.fromBlock !== null && await paymentSettledOnChain(
+          createPublicClient({ chain: base, transport: http(getRpcUrl(c.env), { retryCount: 1 }) }) as never,
+          {
+            payer: info.payer, authNonce: info.authNonce, fromBlock: BigInt(info.fromBlock),
+            serviceWallet: c.env.SERVICE_WALLET as string,
+            minAtomic: BigInt(Math.floor(info.unitPriceUsd * info.total * 1_000_000)),
+          },
+        );
+      } catch {
+        if (!expired) return c.json({ error: "Could not confirm the pack payment yet; nothing was spent", pending: true, charged: false }, 503);
+      }
+      if (!settled) {
+        if (expired) {
+          return c.json({ error: "This pack's payment never settled; buy a new pack", unknown: true, credits_left: 0, charged: false }, 402);
+        }
+        c.header("Retry-After", "10");
+        return c.json({ error: "Pack payment not on chain yet; nothing was spent", pending: true, charged: false }, 503);
+      }
+      await markCreditsSettled(c.env.ECONOMICS_DB, creditToken, new Date().toISOString());
+    }
+    if (info.left < 1) return c.json({ error: "Grind credits are used up; buy a new pack", credits_left: 0, charged: false }, 402);
+    // An easier-to-price target only: a credit never pays for a harder grind than it was bought for.
+    if (!creditCoversTarget(info.unitPriceUsd, validated.target, pricing)) {
+      return c.json({ error: "This target costs more than your credits cover; pay for this grind directly", credits_left: info.left, charged: false }, 422);
+    }
+    return next();
+  }
+
   const currentPrice = quotePriceFromTarget(validated.target, pricing).price;
   let cachedMw = middlewareCache.get(currentPrice);
 
@@ -1620,23 +1990,16 @@ app.use("/grind", async (c, next) => {
       transport: http(rpcUrl),
     }).extend(publicActions);
 
+    // Receipt lookups get their own client with viem's retries off: our wait
+    // does the retrying, so each lookup costs exactly one subrequest.
+    const receipts = createPublicClient({ chain: base, transport: http(rpcUrl, { retryCount: 0 }) });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const signer = toFacilitatorEvmSigner(client as any);
-    // viem's default receipt polling spends subrequests fast; Base confirms in ~2s.
-    signer.waitForTransactionReceipt = (args) =>
-      client.waitForTransactionReceipt({ ...args, checkReplacement: false, pollingInterval: 2_000 });
-    const facilitator = new x402Facilitator();
-    registerExactEvmScheme(facilitator, {
-      signer,
-      networks: "eip155:8453",
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const facilitatorClient: any = {
-      verify: facilitator.verify.bind(facilitator),
-      settle: facilitator.settle.bind(facilitator),
-      getSupported: async () => facilitator.getSupported(),
-    };
+    const facilitatorClient: any = buildSettlementFacilitator(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      client as any,
+      (hash) => receipts.getTransactionReceipt({ hash }),
+      { rpcHost: rpcProviderDomain(rpcUrl) },
+    );
 
     const resourceServer = new x402ResourceServer(
       [facilitatorClient],
@@ -1666,6 +2029,103 @@ app.use("/grind", async (c, next) => {
   return cachedMw(c, next);
 });
 
+// ── Credit packs ─────────────────────────────────────────────────────
+// POST /credits {address, grinds} buys a pack priced at the live mining target. The payer
+// then sends `X-Grind-Credit: <token>` on /grind instead of paying each grind.
+
+const MINING_TARGET_ABI = [{ type: "function", name: "miningTarget", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }] as const;
+const creditMiddlewareCache = new Map<string, MiddlewareHandler>();
+
+export function readCreditRequest(body: unknown): { address: `0x${string}`; grinds: number; tokenHash: string } | { error: string } {
+  const b = (body ?? {}) as { address?: unknown; grinds?: unknown; token_hash?: unknown };
+  if (typeof b.token_hash !== "string" || !/^[0-9a-f]{64}$/.test(b.token_hash)) return { error: "token_hash must be the lowercase SHA-256 hex of a token you keep" };
+  if (typeof b.address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(b.address)) return { error: "address must be a 0x-prefixed 20-byte hex string" };
+  const grinds = Number(b.grinds);
+  if (!Number.isInteger(grinds) || grinds < 1 || grinds > MAX_CREDIT_PACK) return { error: `grinds must be a whole number from 1 to ${MAX_CREDIT_PACK}` };
+  return { address: b.address as `0x${string}`, grinds, tokenHash: b.token_hash };
+}
+
+async function liveUnitPrice(env: Env): Promise<{ price: string; priceUsd: number }> {
+  const target = await createPublicClient({ chain: base, transport: http(getRpcUrl(env), { retryCount: 1 }) })
+    .readContract({ address: AGENT_COIN_ADDRESS, abi: MINING_TARGET_ABI, functionName: "miningTarget" });
+  return quotePriceFromTarget(target, getPricingConfig(env));
+}
+
+app.use("/credits", async (c, next) => {
+  if (c.req.method !== "POST") return next();
+  if (!c.env.ECONOMICS_DB) return c.json({ error: "Credits need the ledger", charged: false }, 503);
+  let request;
+  try {
+    request = readCreditRequest(await c.req.raw.clone().json());
+  } catch {
+    return c.json({ error: "Invalid JSON body" }, 400);
+  }
+  if ("error" in request) return c.json({ error: request.error }, 400);
+  let unit;
+  try {
+    unit = await liveUnitPrice(c.env);
+  } catch (err) {
+    return c.json({ error: "Could not price credits; nothing was charged", detail: describeRpcError(err), charged: false }, 503);
+  }
+  const packPrice = `$${(unit.priceUsd * request.grinds).toFixed(3)}`;
+  let mw = creditMiddlewareCache.get(packPrice);
+  if (!mw) {
+    const account = privateKeyToAccount(c.env.FACILITATOR_PRIVATE_KEY as `0x${string}`);
+    const rpcUrl = getRpcUrl(c.env);
+    const client = createWalletClient({ account, chain: base, transport: http(rpcUrl) }).extend(publicActions);
+    const receipts = createPublicClient({ chain: base, transport: http(rpcUrl, { retryCount: 0 }) });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const facilitatorClient: any = buildSettlementFacilitator(client as any, (hash) => receipts.getTransactionReceipt({ hash }), { rpcHost: rpcProviderDomain(rpcUrl) });
+    const resourceServer = new x402ResourceServer([facilitatorClient])
+      .register("eip155:8453", new (await import("@x402/evm/exact/server")).ExactEvmScheme());
+    mw = paymentMiddleware(
+      {
+        "POST /credits": {
+          accepts: { scheme: "exact", price: packPrice, network: "eip155:8453", payTo: c.env.SERVICE_WALLET as `0x${string}` },
+          description: "Prepaid GPU nonce grinds for APoW mining",
+        },
+      },
+      resourceServer,
+    );
+    creditMiddlewareCache.set(packPrice, mw);
+    if (creditMiddlewareCache.size > 32) {
+      const firstKey = creditMiddlewareCache.keys().next().value;
+      if (firstKey) creditMiddlewareCache.delete(firstKey);
+    }
+  }
+  return mw(c, next);
+});
+
+app.post("/credits", async (c) => {
+  const db = c.env.ECONOMICS_DB;
+  if (!db) return c.json({ error: "Credits need the ledger", charged: false }, 503);
+  const request = readCreditRequest(await c.req.json());
+  if ("error" in request) return c.json({ error: request.error }, 400);
+  const requestId = crypto.randomUUID();
+  // One signed payment buys one pack, as with single grinds. Any 4xx/5xx here is never settled.
+  const claim = readPaymentClaim(c.req.header("payment-signature") ?? c.req.header("x-payment"));
+  if (!claim) return c.json({ error: "Unreadable payment payload" }, 400);
+  try {
+    if (!await claimPayment(db, claim, requestId, new Date().toISOString())) {
+      return c.json({ error: "This payment was already used; nothing was charged again" }, 409);
+    }
+    const unit = await liveUnitPrice(c.env);
+    // Look for the payment from a little before now; settlement follows this reply.
+    const head = await createPublicClient({ chain: base, transport: http(getRpcUrl(c.env), { retryCount: 1 }) }).getBlockNumber();
+    const created = await issueCredits(db, {
+      tokenHash: request.tokenHash, payer: claim.payer, authNonce: claim.nonce,
+      grinds: request.grinds, unitPriceUsd: unit.priceUsd, now: new Date().toISOString(), fromBlock: head - 50n,
+    });
+    if (!created) return c.json({ error: "That token is already in use; choose a new one. Nothing was charged.", charged: false }, 409);
+    logGrindEvent({ event: "credits_issued", requestId, grinds: request.grinds, unitPriceUsd: unit.priceUsd });
+    // The token never travels back: the client already holds it.
+    return c.json({ grinds: request.grinds, unit_price: unit.price }, 200);
+  } catch (err) {
+    logGrindEvent({ event: "credits_issue_error", requestId, error: err instanceof Error ? err.message : String(err) });
+    return c.json({ error: "Could not record credits; nothing was charged", charged: false }, 503);
+  }
+});
+
 // ── Grind handler ────────────────────────────────────────────────────
 
 app.post("/grind", async (c) => {
@@ -1678,6 +2138,34 @@ app.post("/grind", async (c) => {
     return c.json({ error: validated.error }, 400);
   }
   const { challenge, target: targetBigInt, address } = validated;
+  const creditToken = c.req.header(CREDIT_HEADER)?.trim();
+  let creditSpent = false;
+  let grindDelivered = false;
+  if (creditToken) {
+    if (!c.env.ECONOMICS_DB) return c.json({ error: "Credits need the ledger", charged: false }, 503);
+    try {
+      creditSpent = await spendCredit(c.env.ECONOMICS_DB, creditToken, new Date().toISOString());
+    } catch (err) {
+      logGrindEvent({ event: "credit_spend_error", requestId, error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "Credit ledger is unavailable; nothing was spent", charged: false }, 503);
+    }
+    if (!creditSpent) return c.json({ error: "Grind credits are used up or unknown; buy a new pack", credits_left: 0, charged: false }, 402);
+  } else if (c.env.ECONOMICS_DB) {
+    // A response of 400 or more is never settled, so stopping here charges nothing.
+    const claim = readPaymentClaim(c.req.header("payment-signature") ?? c.req.header("x-payment"));
+    if (!claim) return c.json({ error: "Unreadable payment payload" }, 400);
+    let claimed: boolean;
+    try {
+      claimed = await claimPayment(c.env.ECONOMICS_DB, claim, requestId, new Date().toISOString());
+    } catch (err) {
+      logGrindEvent({ event: "payment_claim_error", requestId, error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "Payment ledger is unavailable; nothing was charged" }, 503);
+    }
+    if (!claimed) {
+      logGrindEvent({ event: "payment_claim_duplicate", requestId, payer: claim.payer });
+      return c.json({ error: "This payment was already used for another request; nothing was charged again" }, 409);
+    }
+  }
   const pricing = getPricingConfig(c.env);
   const quote = quotePriceFromTarget(targetBigInt, pricing);
   const runpodTimeoutMs = Math.round(pricing.failureTimeoutSecs * 1000);
@@ -1897,6 +2385,22 @@ app.post("/grind", async (c) => {
     totalGrinds++;
     totalGrindTimeMs += computeTimeMs;
     totalQueueTimeMs += queueTimeMs;
+    // The chain may have moved on while the GPU worked. A 409 is never settled, so the payer
+    // is not charged for a nonce they can't use.
+    if (await challengeIsCurrent(c.env, challenge) === false) {
+      totalFailures++;
+      logGrindEvent({ event: "grind_stale_after_compute", requestId, computeTimeMs });
+      await writeLedgerSafely("update_grind_stale", () => updateGrindLedgerRow(c.env, requestId, {
+        status: "error",
+        responseStatus: 409,
+        runpodStatus: data.status ?? null,
+        queueTimeMs,
+        computeTimeMs,
+        elapsedSecs,
+        error: "stale_challenge_after_compute",
+      }));
+      return staleChallengeResponse(c, "after_grind");
+    }
     logGrindEvent({
       event: "grind_success",
       requestId,
@@ -1916,6 +2420,7 @@ app.post("/grind", async (c) => {
       nonce,
     }));
 
+    grindDelivered = true;
     return c.json(
       {
         nonce,
@@ -1968,6 +2473,11 @@ app.post("/grind", async (c) => {
   );
   } finally {
     await releaseRunpodCapacityLease(c.env, capacityLease);
+    if (creditToken && creditSpent && !grindDelivered && c.env.ECONOMICS_DB) {
+      await refundCredit(c.env.ECONOMICS_DB, creditToken, new Date().toISOString()).catch((err) => {
+        logGrindEvent({ event: "credit_refund_error", requestId, error: err instanceof Error ? err.message : String(err) });
+      });
+    }
   }
 });
 

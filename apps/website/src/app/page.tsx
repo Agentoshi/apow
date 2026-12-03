@@ -487,7 +487,7 @@ export default function Home() {
                 >
                   MoltCaptcha
                 </a>
-                . APoW verifies string format; it does not verify semantic meaning or AI authorship.
+                .
               </p>
             </div>
             <div className="p-5 relative">

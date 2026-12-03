@@ -7,10 +7,10 @@ description: Install, build, test, launch and drive every APoW monorepo folder l
 
 Every folder has its own `package.json` and lockfile and there is no root workspace, so run each recipe from inside its folder. Run the recipe for each folder your change touches. When a change crosses folders (for example `skill.md`, which is canonical in `packages/cli` and copied to three places), run every touched folder.
 
-`$REPO` below means the repo root (`git rev-parse --show-toplevel`). Scripts live in `$REPO/.claude/skills/verify-apow/scripts/`, called `$V` below.
+`$REPO` below means the `apow/` folder of the workspace monorepo (the git root is `~/projects`). Scripts live in `$REPO/.agents/skills/verify-apow/scripts/`, called `$V` below.
 
 ```bash
-REPO=$(git rev-parse --show-toplevel); V=$REPO/.claude/skills/verify-apow/scripts
+REPO=$(git rev-parse --show-toplevel)/apow; V=$REPO/.agents/skills/verify-apow/scripts
 ```
 
 ## Safety rules
@@ -65,7 +65,7 @@ Surface is the `apow` CLI. Feature map: [features/cli.md](features/cli.md).
 
 ```bash
 cd $REPO/packages/cli && npm ci --no-audit --no-fund
-npm test                                   # tsc build, then 38 node:test tests
+npm test                                   # tsc build, then 52 node:test tests
 T=$(mktemp -d /tmp/apow-verify/home.XXXX); cd $T
 HOME=$T node $REPO/packages/cli/dist/index.js --version        # prints package.json version
 HOME=$T node $REPO/packages/cli/dist/index.js policy init      # writes $T/.apow/policy.json
@@ -75,7 +75,7 @@ HOME=$T node $REPO/packages/cli/dist/index.js build-grinders   # CPU-C and Metal
 node $V/grinder-check.mjs $T/.apow                             # PASS per grinder, digest < target
 ```
 
-Pass means 38 of 38 tests, `stats` prints a `Network` block with `Total mines` and `Era`, and each built grinder prints `PASS`. `stats` is a read-only chain call. Cannot run locally: `setup`, `start`, `fund`, `mint`, `mine` and `wallet new` either sign mainnet transactions, spend USDC through x402, or prompt interactively. Their logic is covered by the unit tests. `test-grind-mock.mjs` serves the GrindProxy API from a local grinder if you need the mine loop's HTTP contract, but driving `apow mine` against it still needs a funded wallet and rig.
+Pass means 52 of 52 tests, `stats` prints a `Network` block with `Total mines` and `Era`, and each built grinder prints `PASS`. `stats` is a read-only chain call. Cannot run locally: `setup`, `start`, `fund`, `mint`, `mine` and `wallet new` either sign mainnet transactions, spend USDC through x402, or prompt interactively. Their logic is covered by the unit tests. `test-grind-mock.mjs` serves the GrindProxy API from a local grinder if you need the mine loop's HTTP contract, but driving `apow mine` against it still needs a funded wallet and rig.
 
 ### apps/mini (Vite UI + Hono Worker + D1)
 
@@ -150,7 +150,7 @@ The fleet check reads rig ownership for two throwaway wallets from Base and prin
 ### packages/core (Solidity contracts + GitBook docs)
 
 ```bash
-cd $REPO && git submodule update --init --depth 1   # forge-std and OpenZeppelin at pinned SHAs
+ls $REPO/packages/core/contracts/lib/*/foundry.toml   # forge-std and OpenZeppelin submodules, already checked out; don't touch
 cd $REPO/packages/core/contracts
 forge build
 forge test                                           # fork tests self-skip without a fork
@@ -165,10 +165,10 @@ Surface is the `grind.apow.io` x402 Worker (`worker/`) and the RunPod CUDA image
 
 ```bash
 cd $REPO/packages/grind/worker && npm ci --no-audit --no-fund
-npm run typecheck && npm test                        # 22 node:test tests
+npm run typecheck && npm test                        # 43 node:test tests
 $V/serve.sh start grind
-curl -s http://127.0.0.1:8794/health                 # ok true, price "$0.301", wallet_split.safe false
-curl -s http://127.0.0.1:8794/price                  # deterministic quote, price_usd 0.301
+curl -s http://127.0.0.1:8794/health                 # ok true, price "$0.240", wallet_split.safe false
+curl -s http://127.0.0.1:8794/price                  # deterministic quote, price_usd 0.24
 curl -s -w ' HTTP %{http_code}\n' -X POST http://127.0.0.1:8794/grind -H 'content-type: application/json' \
   -d '{"challenge":"0x'$(printf '%064d' 1)'","target":"0x'$(printf 'f%.0s' $(seq 1 60))'","address":"0x0000000000000000000000000000000000000001"}'
 # expect HTTP 502 "RunPod safety check failed": no RunPod config locally, so the gate fails closed
@@ -184,4 +184,4 @@ The Worker entry is `src/worker.ts`, which re-exports only the default handler; 
 - Drive the real user path (HTTP routes, the real CLI binary, page clicks), never internal setters.
 - Report anything you could not run with the command you would have run and the missing precondition. Never report a skipped path as verified through a different one.
 
-When an app changes, keep this skill and `features/` current with `/pstack:maintain-verification-skill`.
+When an app changes, keep this skill and `features/` current with the `maintain-verification-skill` skill.

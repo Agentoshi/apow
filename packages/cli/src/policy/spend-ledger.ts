@@ -42,7 +42,7 @@ export function spentTodayUsdc(address: Address): number {
     if (!line.trim()) continue;
     try {
       const entry = JSON.parse(line) as StoredSpendEntry;
-      if (entry.day === day) total += Number(entry.usdc) || 0;
+      if (entry.day === day) total += Math.max(0, Number(entry.usdc) || 0);
     } catch {
       // Ignore malformed historical rows.
     }
@@ -50,3 +50,21 @@ export function spentTodayUsdc(address: Address): number {
   return total;
 }
 
+
+/** Payments of at least `minUsdc` to `payee` today: one RPC credit bundle a day is plenty. */
+export function paymentsToday(address: Address, payee: Address, minUsdc: number): number {
+  const path = spendPath(address);
+  if (!existsSync(path)) return 0;
+  const day = utcDay();
+  let count = 0;
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line) as StoredSpendEntry;
+      if (entry.day === day && entry.payee?.toLowerCase() === payee.toLowerCase() && Number(entry.usdc) >= minUsdc) count++;
+    } catch {
+      // Ignore malformed historical rows.
+    }
+  }
+  return count;
+}

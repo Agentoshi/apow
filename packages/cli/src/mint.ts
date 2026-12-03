@@ -211,6 +211,15 @@ export async function runMintFlow(options: MintFlowOptions = {}): Promise<bigint
     // Mint
     const mintSpinner = ui.spinner("Minting...");
     try {
+      // An exact gas estimate left no headroom and a mint ran out of gas on Base (Dec 2 2026).
+      const mintGasEstimate = await publicClient.estimateContractGas({
+        address: config.miningAgentAddress,
+        abi: miningAgentAbi,
+        account,
+        functionName: "mint",
+        args: [solution],
+        value: mintPrice,
+      });
       const mintTx = await walletClient.writeContract({
         address: config.miningAgentAddress,
         abi: miningAgentAbi,
@@ -218,6 +227,7 @@ export async function runMintFlow(options: MintFlowOptions = {}): Promise<bigint
         functionName: "mint",
         args: [solution],
         value: mintPrice,
+        gas: withGasHeadroom(mintGasEstimate),
       });
       mintSpinner.update("Waiting for confirmation...");
       receipt = await publicClient.waitForTransactionReceipt({ hash: mintTx });
@@ -287,4 +297,9 @@ export async function runMintFlow(options: MintFlowOptions = {}): Promise<bigint
   }
 
   return tokenId;
+}
+
+/** 30% above the estimate: unused gas is refunded, a too-tight limit loses the whole attempt. */
+export function withGasHeadroom(estimate: bigint): bigint {
+  return (estimate * 13n) / 10n;
 }

@@ -58,6 +58,26 @@ export function resolveKeystorePath(path: string): string {
   return isAbsolute(expanded) ? expanded : resolve(process.cwd(), expanded);
 }
 
+/**
+ * A second folder on the same machine for an identical encrypted copy, outside ~/.apow so
+ * deleting or corrupting one folder does not lose the wallet. It does not survive a lost disk.
+ */
+export function getKeystoreCopyDir(apowDir?: string): string {
+  const override = process.env.APOW_KEYSTORE_COPY_DIR?.trim();
+  let dir: string;
+  if (override) dir = resolve(expandHomePath(override));
+  else if (apowDir) dir = join(apowDir, "keystore-copies");
+  else if (process.platform === "darwin") dir = join(homedir(), "Library", "Application Support", "apow", "keystore-copies");
+  else if (process.platform === "win32") dir = join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "apow", "keystore-copies");
+  else dir = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "apow", "keystore-copies");
+  ensureDir(dir);
+  return dir;
+}
+
+export function getKeystoreCopyPath(address: string, apowDir?: string): string {
+  return join(getKeystoreCopyDir(apowDir), `wallet-${address}.json`);
+}
+
 export async function saveEncryptedKeystoreFile(
   address: `0x${string}`,
   privateKey: `0x${string}`,
@@ -71,11 +91,21 @@ export async function saveEncryptedKeystoreFile(
     ...keystore,
     address: address.slice(2).toLowerCase(),
   };
-  writeFileSync(filepath, JSON.stringify(payload, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
-  try {
-    chmodSync(filepath, 0o600);
-  } catch {
-    // Best-effort permissions hardening.
+  const text = JSON.stringify(payload, null, 2) + "\n";
+  const copyPath = getKeystoreCopyPath(address, apowDir === getDefaultApowDir() ? undefined : apowDir);
+  for (const path of [filepath, copyPath]) {
+    writeFileSync(path, text, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // Best-effort permissions hardening.
+    }
+  }
+  // Both copies must open to the same wallet before anyone funds it.
+  for (const path of [filepath, copyPath]) {
+    if (loadEncryptedKeystoreFile(path, password).toLowerCase() !== privateKey.toLowerCase()) {
+      throw new Error(`Encrypted keystore at ${path} did not verify.`);
+    }
   }
   return filepath;
 }

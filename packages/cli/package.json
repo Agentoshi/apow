@@ -1,6 +1,6 @@
 {
   "name": "apow-cli",
-  "version": "0.12.3",
+  "version": "0.12.6",
   "description": "Mine AGENT tokens on Base L2 with Agentic Proof of Work",
   "keywords": [
     "apow",
@@ -50,9 +50,8 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@blockrun/clawrouter": "0.12.81",
     "@noble/hashes": "^1.8.0",
-    "@quicknode/x402": "^0.1.2",
+    "@quicknode/x402": "^0.1.3",
     "@x402/evm": "^2.8.0",
     "@x402/fetch": "^2.8.0",
     "commander": "^14.0.0",

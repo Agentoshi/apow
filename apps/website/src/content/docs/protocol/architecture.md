@@ -24,7 +24,7 @@ The NFT contract. Every mining rig is an ERC-721 mining NFT with capabilities li
 
 Minting requires solving an SMHL (Semantic-Mathematical Hybrid Lock) challenge within 20 seconds. All mint fees flow directly to LPVault.
 
-APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha). Its on-chain checks verify string format; they do not verify semantic meaning or prove that an AI generated the solution.
+APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha).
 
 **Key properties:**
 - 10,000 max supply

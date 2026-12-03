@@ -61,18 +61,21 @@ const MAX_STALE_CHECK_INTERVAL_MS = 60_000;
 const EXPENSIVE_MODELS = ["gpt-4o", "gpt-4", "claude-3-opus", "claude-3-5-sonnet"];
 const CHEAP_OVERRIDES = ["gpt-4o-mini", "gpt-4-mini"];
 
-function normalizeProvider(value?: string, useX402?: boolean): LlmProvider {
+function normalizeProvider(value?: string): LlmProvider {
   if (value === "anthropic" || value === "ollama" || value === "openai" || value === "gemini" || value === "claude-code" || value === "codex" || value === "deepseek" || value === "qwen" || value === "clawrouter") {
     return value;
   }
 
-  // No explicit provider: x402 users get clawrouter (zero-credential stack), others get openai
-  return useX402 ? "clawrouter" : "openai";
+  // No explicit provider: a user who already set an OpenAI key keeps using it. Everyone else gets
+  // BlockRun (free models first, x402 fallback), which needs no key: every mine makes an AI call,
+  // so a miner must work without any provider setup.
+  if (process.env.OPENAI_API_KEY || process.env.LLM_API_KEY) return "openai";
+  return "clawrouter";
 }
 
 export function resolveDefaultModel(provider: LlmProvider): string {
   switch (provider) {
-    case "clawrouter": return "blockrun/eco";
+    case "clawrouter": return "auto";
     case "gemini": return "gemini-2.5-flash";
     case "anthropic": return "claude-sonnet-4-5-20250929";
     case "deepseek": return "deepseek-chat";
@@ -221,7 +224,7 @@ function resolveStaleCheckIntervalMs(): number {
 function buildConfig(): AppConfig {
   const chainName = resolveChainName();
   const useX402 = process.env.USE_X402 === "true";
-  const resolvedProvider = normalizeProvider(process.env.LLM_PROVIDER, useX402);
+  const resolvedProvider = normalizeProvider(process.env.LLM_PROVIDER);
   const walletConfig = resolveWalletConfig();
   const useX402Grind = process.env.USE_X402_GRIND !== undefined
     ? process.env.USE_X402_GRIND === "true"

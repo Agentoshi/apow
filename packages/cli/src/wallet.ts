@@ -7,9 +7,12 @@ import { createX402Transport } from "./x402";
 
 export const DATA_SUFFIX = Attribution.toDataSuffix({ codes: ["bc_6wfeb1kd"] });
 
+const FREE_BASE_RPC = "https://base.publicnode.com";
+
 function getTransport(): Transport {
   const signer = getSigner();
   if (config.useX402 && signer) {
+    // Easy Mode: every RPC call is paid through x402, like the AI fallback and the remote GPU.
     return createX402Transport(signer.account);
   }
   return http(config.rpcUrl);
@@ -54,7 +57,7 @@ function shouldUseBootstrapFundingClients(): boolean {
 }
 
 function getBootstrapTransport(): Transport {
-  return config.chainName === "base" ? http(config.rpcUrl || "https://base.publicnode.com") : transport;
+  return config.chainName === "base" ? http(config.rpcUrl || FREE_BASE_RPC) : transport;
 }
 
 /** Reinitialize clients after config changes (e.g., x402 fallback). */

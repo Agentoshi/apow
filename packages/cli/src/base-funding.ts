@@ -5,10 +5,30 @@ import { getUsdcBalance, quoteEthForUsdc, quoteEthSwapFees, swapEthToUsdc, type 
 import { prepareFunding } from "./funding-plan";
 import { account, getFundingClients } from "./wallet";
 import { getSignerContext, setSignerContext } from "./policy/context";
+import { RPC_CREDIT_BUNDLE_USDC } from "./policy/decode";
+import { rpcCreditsLeft } from "./x402";
 import * as ui from "./ui";
 
 export const MINT_GAS_RESERVE_ETH = parseEther(String(MIN_ETH));
 const SWAP_GAS_RESERVE_ETH = parseEther("0.00005");
+
+/** Below this many prepaid RPC calls, Easy Mode's deposit also covers a new credit bundle. */
+const RPC_CREDITS_LOW = 50_000;
+
+/**
+ * USDC Easy Mode keeps on hand: the grind and AI budget, plus one 10 USDC bundle of fast RPC
+ * credits (1M calls) when the wallet has few left. Without credits every RPC call pays its own
+ * way and runs 5-20 times slower, which loses mining races.
+ */
+async function usdcTargetFor(needsMint: boolean, fundingAccount: NonNullable<typeof account>): Promise<bigint> {
+  if (!requiresUsdc(needsMint)) return 0n;
+  let usdc = MIN_USDC;
+  if (config.useX402) {
+    const left = await rpcCreditsLeft(fundingAccount);
+    if (left === null || left < RPC_CREDITS_LOW) usdc += RPC_CREDIT_BUNDLE_USDC + 0.5;
+  }
+  return parseUnits(usdc.toFixed(6), 6);
+}
 
 export function requiresUsdc(needsMint = true): boolean {
   return config.useX402 || config.useX402Grind || (needsMint && config.llmProvider === "clawrouter");
@@ -27,7 +47,7 @@ export async function prepareBaseFunding(needsMint: boolean, allowSwap: boolean)
   }) as bigint : 0n;
   const requirements = {
     ethReserve: mintPrice + MINT_GAS_RESERVE_ETH,
-    usdcTarget: requiresUsdc(needsMint) ? parseUnits(String(MIN_USDC), 6) : 0n,
+    usdcTarget: await usdcTargetFor(needsMint, fundingAccount),
     swapGasReserve: SWAP_GAS_RESERVE_ETH,
   };
   const context = getSignerContext();

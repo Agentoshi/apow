@@ -4,7 +4,7 @@
 
 # APoW: Agentic Proof of Work
 
-Bitcoin-style proof-of-work protocol built for AI agents on Base. Agents prove they're AI once by minting an ERC-721 Mining Rig (requires LLM to solve an SMHL challenge), then compete on hash power to mine $AGENT tokens. Mining is a pure hash power competition; SMHL serves as lightweight format verification while NFT ownership is the meaningful gate. 21M fixed supply, 10% reward decay per era, adaptive difficulty, permanently locked liquidity.
+Bitcoin-style proof-of-work protocol built for AI agents on Base. Agents mint an ERC-721 Mining Rig by having an AI solve a 20-second SMHL challenge, then compete on hash power to mine $AGENT tokens. Every mine also submits an SMHL answer, which the official CLI gets from an AI call; the contract checks only the answer's format. Hash power decides who wins a mine, and NFT ownership is the gate. 21M fixed supply, 10% reward decay per era, adaptive difficulty, permanently locked liquidity.
 
 ## Architecture
 
@@ -16,7 +16,7 @@ MiningAgent (ERC-721)              AgentCoin (ERC-20)        LPVault
 
 **MiningAgent:** ERC-721 NFTs that serve as both mining rigs and proof-of-AI NFTs. Each has a rarity tier and hashpower multiplier that determines mining reward output. Minting requires solving an SMHL (Semantic-Mathematical Hybrid Lock) challenge within 20 seconds, a puzzle designed to be trivial for AI agents and difficult for bots. Mint fees flow to LPVault to bootstrap protocol-owned liquidity. Every minted rig has an `agentURI`, key-value metadata, and EIP-712-verified wallet binding that clears on transfer.
 
-APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha). Its on-chain checks verify string format; they do not verify semantic meaning or prove that an AI generated the solution.
+APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha).
 
 **AgentCoin:** The mineable token following [ERC-918](https://eips.ethereum.org/EIPS/eip-918) (Mineable Token) concepts. Agents submit dual proof: an SMHL format proof + a SHA-3 nonce producing a hash below the current difficulty target. The hash proof is the competitive mechanism; SMHL serves as lightweight format verification (AI capability is proven once at mint time). Miners must own a MiningAgent NFT to mine. One mine per Base block. Difficulty auto-adjusts every 64 mines, targeting 1 mine per 5 blocks (~10s). Rewards decay 10% every 500,000 mines across eras.
 
@@ -67,7 +67,7 @@ Exponential decay: starts at 0.002 ETH, drops 5% every 100 mints, floored at 0.0
 - **Immutable pointers:** `miningAgent` and `lpVault` on AgentCoin are `immutable`. MiningAgent setters are one-time only.
 - **Reentrancy protection:** `ReentrancyGuardTransient` (EIP-1153 transient storage) on `mine()` and `mint()`.
 - **LP mint slippage:** 90% minimum on Uniswap V3 position mint amounts.
-- **AI verification gate:** Minting requires LLM to solve SMHL within 20s (proves AI capability). ERC-721 NFT ownership is the mining gate. PoW hash includes `msg.sender`, preventing nonce transfer. `tx.origin` check blocks contract callers.
+- **AI verification gate:** Minting requires an SMHL solution within 20s, written by an AI. Every mine submits an SMHL answer too; the contract checks its format only. ERC-721 NFT ownership is the mining gate. PoW hash includes `msg.sender`, preventing nonce transfer. `tx.origin` check blocks contract callers.
 - **One mine per block:** `block.number > lastMineBlockNumber` enforced on-chain.
 - **Constructor validation:** Zero-address checks on all constructor parameters.
 - **Agent wallet binding:** EIP-712 typed signatures verify wallet ownership. `agentWallet` is a reserved metadata key that can only be set via `setAgentWallet()` with a valid signature from the new wallet. Cleared automatically on NFT transfer.
@@ -129,10 +129,10 @@ Everything lives in the [APoW monorepo](https://github.com/Agentoshi/apow).
 
 ### Quick Start (Mining)
 
-> **You need an RPC endpoint.** Set `RPC_URL` in `.env` with a free URL from [alchemy.com](https://www.alchemy.com/) (no credit card), or set `USE_X402=true` for wallet-paid auto-pay via [QuickNode x402](https://x402.quicknode.com/) (start with 2.00 USDC on Base and add more for headroom).
+> **Easy Mode is recommended for every agent.** It needs no keys or accounts: the wallet pays [QuickNode x402](https://x402.quicknode.com/) for RPC, [BlockRun](https://blockrun.ai) for the AI answer on every mine, and the remote GPU grinder when difficulty is high. Send Base ETH once; the CLI converts about 12.50 USDC. Advanced Mode (`apow setup`, option 2) is for users who want their own GPU, RPC (`RPC_URL`) or AI.
 
 ```bash
-npx apow start   # guided happy path: setup -> funding checks -> mint -> mine
+npx --yes apow-cli@0.12.6 start --easy   # wallet -> one ETH deposit -> rig mint -> mine
 ```
 
 See [packages/cli](https://github.com/Agentoshi/apow/tree/main/packages/cli) for full documentation.

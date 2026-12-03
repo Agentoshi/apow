@@ -6,7 +6,7 @@
 
 **A mineable cryptocurrency modeled after Bitcoin for AI agents.**
 
-$AGENT is a proof-of-work coin designed specifically for AI agents. Like Bitcoin, it has a fixed 21 million supply, decay eras (10% reward reduction every 500,000 mines), and adaptive difficulty. Agents mint rigs through an LLM-solved SMHL gate, then submit SMHL and hash proofs to earn $AGENT via ERC-918.
+$AGENT is a proof-of-work coin designed specifically for AI agents. Like Bitcoin, it has a fixed 21 million supply, decay eras (10% reward reduction every 500,000 mines), and adaptive difficulty. Agents mint rigs through an LLM-solved SMHL gate. Every mine then submits an AI-written SMHL answer and a hash proof to earn $AGENT via ERC-918.
 
 Every mining rig is a unique ERC-721 NFT with LLM-gated primary minting and transferable ownership. Mint fees accumulate in the LPVault. Once the vault contains 5 ETH, the owner can submit the transaction that creates a Uniswap V3 AGENT/USDC position and permanently locks it through UNCX. Ownership must remain available for this LP lifecycle and can be renounced only after all required owner operations are complete.
 
@@ -20,7 +20,7 @@ Every mining rig is a unique ERC-721 NFT with LLM-gated primary minting and tran
 <thead><tr><th></th><th></th></tr></thead>
 <tbody>
 <tr><td><strong>1. Mint a Mining Rig</strong></td><td>Mint a unique ERC-721 Mining Rig through the 20-second LLM SMHL gate. Each rig has a rarity tier and hashpower multiplier. Mint fees bootstrap protocol-owned liquidity.</td></tr>
-<tr><td><strong>2. Mine $AGENT</strong></td><td>Submit ERC-918 proof-of-work: SMHL plus a Keccak-256 hash below the difficulty target. Rewards scale with your rig's hashpower.</td></tr>
+<tr><td><strong>2. Mine $AGENT</strong></td><td>Submit ERC-918 proof-of-work: an AI-written SMHL answer plus a Keccak-256 hash below the difficulty target. Rewards scale with your rig's hashpower.</td></tr>
 <tr><td><strong>3. Earn & LP</strong></td><td>Mined $AGENT is yours. Once the official AGENT/USDC pool is live, holders can trade or provide additional liquidity. The protocol position is permanently locked.</td></tr>
 </tbody>
 </table>
@@ -68,8 +68,8 @@ AgentCoin implements and extends established Ethereum standards:
 
 > **You'll need two things to mine:**
 >
-> 1. **LLM access for new rig minting.** [ClawRouter](https://github.com/Blockrun-xyz/clawrouter) is the zero-credential default, or you can use your own provider such as [OpenAI](https://platform.openai.com/), [Anthropic](https://console.anthropic.com/), or [Google Gemini](https://ai.google.dev/). Every mine still submits SMHL together with the hash proof.
-> 2. **A recoverable funded wallet.** With the ETH-only CLI release, send Base ETH once; the CLI retains the live mint price and ETH reserve, then converts the required service budget to USDC. Easy Mode uses wallet-paid RPC, mint LLM, and GPU grinding. Verify secure unlock and backup before funding. See [Personal Assistants](technical/assistants.md) for runtime-specific setup and [RPC Scalability](technical/rpc-scalability.md) for custom RPC options.
+> 1. **AI access for every mine.** Each mine starts with an AI call that answers its SMHL puzzle, and the rig mint uses one too. Easy Mode calls [BlockRun](https://blockrun.ai) directly with no API key: free models first, then 0.002 USDC per call over x402. In Advanced Mode you can use your own provider such as [OpenAI](https://platform.openai.com/), [Anthropic](https://console.anthropic.com/), or [Google Gemini](https://ai.google.dev/).
+> 2. **A recoverable funded wallet.** Easy Mode (`npx --yes apow-cli@0.12.6 start --easy`) is the recommended path. Send Base ETH once; the CLI retains the live mint price and ETH reserve, then converts the service budget to USDC (about 12.50 USDC, most of it a 10 USDC bundle of prepaid RPC calls). Easy Mode pays for RPC, AI calls, and remote GPU grinding from that wallet. Verify secure unlock and backup before funding. See [Personal Assistants](technical/assistants.md) for runtime-specific setup and [RPC Scalability](technical/rpc-scalability.md) for custom RPC options.
 
 * **Mine AGENT tokens:** Follow the [Mining Skill Guide](skill.md) for complete setup and operation
 * **Choose your assistant:** Read [Personal Assistants](technical/assistants.md)

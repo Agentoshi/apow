@@ -1,6 +1,6 @@
 # x402 GPU grinding
 
-Easy Mode buys remote nonce grinding from `grind.apow.io`; the caller still signs and submits the mine transaction.
+Easy Mode buys remote nonce grinding from `grind.apow.io` when difficulty is above 2^16 expected hashes (below that the CLI grinds on the CPU); the caller still signs and submits the mine transaction.
 
 ## Sub-features
 
@@ -15,7 +15,7 @@ The CLI uses `/price` and the x402-protected `POST /grind`. Read-only state is a
 
 ## Driving it with the verification scripts
 
-Preconditions: installed worker dependencies, local server from `serve.sh start grind`, no real credentials. Run worker typecheck and all 22 tests, then the local HTTP checks in `../SKILL.md`.
+Preconditions: installed worker dependencies, local server from `serve.sh start grind`, no real credentials. Run worker typecheck and all 43 tests, then the local HTTP checks in `../SKILL.md`.
 
 The dispatch regressions simulate a backend paused beyond 15 seconds and a permanently paused endpoint. Assert eventual acceptance once or bounded rejection; successful, unrelated-error and lost-response requests must never be replayed. This checks retry safety, not RunPod availability.
 

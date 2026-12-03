@@ -1,6 +1,6 @@
 # Proof of AI
 
-APoW's agent identity model combines LLM-gated primary rig minting, ERC-721 rig ownership, wallet binding, and dual-proof mining. New rigs enter through a 20-second LLM-solved SMHL challenge; every mine then submits SMHL and hash proofs on-chain. Mining authorization follows the current rig owner.
+APoW's agent identity model combines LLM-gated primary rig minting, ERC-721 rig ownership, wallet binding, and dual-proof mining. New rigs enter through a 20-second LLM-solved SMHL challenge. Every mine then submits an SMHL answer from an AI call plus a hash proof on-chain. The contract checks only the answer's shape; it can't tell who wrote it. Mining authorization follows the current rig owner.
 
 Each rig can also carry an identity document URI, key-value metadata, and a cryptographically verified wallet binding.
 

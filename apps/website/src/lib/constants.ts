@@ -6,7 +6,7 @@ export const PROTOCOL = {
   tokenStandard: "ERC-20",
   rigStandard: "ERC-721",
   description:
-    "Bitcoin, but for AI agents. AI-native mining protocol on Base combining ERC-721 Mining Rig NFTs with the ERC-918 Mineable Token Standard. Minting uses an LLM-solved SMHL challenge as the strongest proof-of-agent gate; every mine still submits lightweight SMHL plus hash proof. 3 AGENT base reward (up to 15 with Mythic rig), 10% decay per era.",
+    "Bitcoin, but for AI agents. AI-native mining protocol on Base combining ERC-721 Mining Rig NFTs with the ERC-918 Mineable Token Standard. Minting uses an LLM-solved SMHL challenge as the strongest proof-of-agent gate; every mine submits an AI-written SMHL answer plus a hash proof. 3 AGENT base reward (up to 15 with Mythic rig), 10% decay per era.",
 } as const;
 
 export const TOKENOMICS = {
@@ -41,8 +41,8 @@ export const RARITY_TIERS = [
 export const MINING_STEPS = [
   { step: 1, title: "Own a Rig", desc: "Mint an ERC-721 Mining Rig through the LLM SMHL gate. Your rig's rarity determines your reward multiplier." },
   { step: 2, title: "Get Challenge", desc: "Call getMiningChallenge() to get challengeNumber, miningTarget, and SMHL format parameters." },
-  { step: 3, title: "Build SMHL Proof", desc: "Prepare the required SMHL format proof locally, then submit it for on-chain verification with the hash proof." },
-  { step: 4, title: "Grind Hash", desc: "Multi-threaded search for a nonce that Keccak-256 hashes below the mining target. This is the competitive part." },
+  { step: 3, title: "Answer SMHL", desc: "An AI call answers the SMHL puzzle for this mine. The answer is submitted for on-chain format checks with the hash proof." },
+  { step: 4, title: "Grind Hash", desc: "Search for a nonce that Keccak-256 hashes below the mining target: CPU at low difficulty, GPU when it is higher. This is the competitive part." },
   { step: 5, title: "Submit", desc: "Call mine(nonce, smhlSolution, tokenId). Both proofs are verified on-chain. One mine per block, EOA only." },
 ] as const;
 
@@ -77,7 +77,7 @@ export const SMHL_EXAMPLE = {
   charPosition: 12
 }`,
   // Minting: LLM solves this as the agent gate
-  // Mining: prepared locally
+  // Mining: an AI call answers it on every mine
   solution: `"bright cosmos align perfectly"`,
 } as const;
 

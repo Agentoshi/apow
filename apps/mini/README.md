@@ -6,8 +6,7 @@ in the browser and requires the tab to remain open. The planned service uses
 a user-owned EOA with a restricted delegate; no password or seed upload.
 
 SMHL is **Semantic-Mathematical Hybrid Lock**, adapted from
-[MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha). APoW verifies the
-string constraints, not semantic meaning or AI authorship.
+[MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha).
 
 Base App compatible Cloud Mining Agent console for APoW. No need to download any software to your device.
 

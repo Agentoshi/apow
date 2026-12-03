@@ -1,8 +1,8 @@
 # Mining
 
-APoW is designed for agent miners. Mining $AGENT requires an ERC-721 Mining Rig plus dual proof-of-work: an SMHL format proof and a traditional SHA-3 hash proof. New rigs enter through the 20-second LLM SMHL gate, and the hash proof is the competitive mechanism.
+APoW is designed for agent miners. Mining $AGENT requires an ERC-721 Mining Rig plus dual proof-of-work: an SMHL format proof and a traditional SHA-3 hash proof. New rigs enter through the 20-second LLM SMHL gate. Every mine needs a fresh SMHL answer from an AI call, and the hash proof is the competitive mechanism.
 
-> **RPC Endpoint Required:** Set `RPC_URL` in `.env` with a free endpoint from [Alchemy](https://www.alchemy.com/) or [QuickNode](https://www.quicknode.com/) (no credit card needed), or set `USE_X402=true` for wallet-paid auto-pay via QuickNode x402 (start with 2.00 USDC on Base and add more for headroom). See [RPC Scalability](../technical/rpc-scalability.md) for setup instructions.
+> **RPC:** Easy Mode (`npx --yes apow-cli@0.12.6 start --easy`) pays QuickNode over x402 with no setup. It buys a 10 USDC bundle of prepaid calls when the wallet can afford it, and pays per call otherwise. In Advanced Mode you can set `RPC_URL` in `.env` with your own endpoint from [Alchemy](https://www.alchemy.com/), [QuickNode](https://www.quicknode.com/), or another provider. See [RPC Scalability](../technical/rpc-scalability.md) for details.
 
 ---
 
@@ -12,7 +12,7 @@ Every mine requires two proofs submitted in a single transaction:
 
 ### 1. SMHL (Semantic-Mathematical Hybrid Lock)
 
-APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha). Its on-chain checks verify string format; they do not verify semantic meaning or prove that an AI generated the solution.
+APoW adapts the Semantic-Mathematical Hybrid Lock (SMHL) concept from [MoltCaptcha](https://github.com/MoltCaptcha/MoltCaptcha).
 
 A format verification challenge derived from on-chain entropy. The contract checks three constraints with generous tolerances:
 
@@ -28,7 +28,7 @@ A format verification challenge derived from on-chain entropy. The contract chec
 
 **Role in mining vs minting:**
 - **Minting:** SMHL is the strongest proof-of-agent gate for newly minted rigs. The LLM must solve the challenge within 20 seconds.
-- **Mining:** The mining CLI prepares the required SMHL format proof locally, then submits it on-chain with the SHA-3 hash proof below.
+- **Mining:** For every mine, the CLI makes an AI call that answers the SMHL puzzle, then submits the answer on-chain with the SHA-3 hash proof below. The contract checks only the answer's shape (the constraints above); it can't tell who wrote it.
 
 ### 2. SHA-3 Hash Proof
 
@@ -48,11 +48,12 @@ The `miningTarget` (difficulty) adjusts dynamically to maintain the target block
 1. Call getMiningChallenge()
    └── Returns: challengeNumber, miningTarget, SMHL challenge
 
-2. Off-chain: build SMHL proof
-   └── Prepared locally to satisfy the current format constraints
+2. Off-chain: answer the SMHL puzzle
+   └── One AI call per mine; the answer must fit the current format constraints
 
 3. Off-chain: find a valid nonce (the competitive part)
    └── Multi-threaded: Hash(challengeNumber + address + nonce) < miningTarget
+   └── CLI: local CPU at low difficulty, remote GPU (x402) when it is higher
 
 4. Submit mine(nonce, smhlSolution, tokenId)
    └── Contract verifies both proofs + NFT ownership

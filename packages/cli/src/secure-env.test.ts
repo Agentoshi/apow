@@ -35,3 +35,10 @@ test("subscription CLI environments use a strict non-secret allowlist", () => {
     assert.equal(env.UNRELATED_SERVICE_TOKEN, undefined);
   }
 });
+
+test("only Claude Code receives its own subscription login token; wallet secrets never do", () => {
+  const withLogin = { ...base, CLAUDE_CODE_OAUTH_TOKEN: "example-login", KEYSTORE_PASSWORD: "example-password" };
+  assert.equal(claudeSubscriptionEnv(withLogin).CLAUDE_CODE_OAUTH_TOKEN, "example-login");
+  assert.equal(claudeSubscriptionEnv(withLogin).KEYSTORE_PASSWORD, undefined);
+  assert.equal(codexSubscriptionEnv(withLogin).CLAUDE_CODE_OAUTH_TOKEN, undefined);
+});
