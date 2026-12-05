@@ -148,6 +148,14 @@ const patterns: Array<{
     }),
   },
   {
+    test: (m) => m.includes("SMHL solve failed") && /\b402\b|payment/i.test(m),
+    classify: () => ({
+      category: "transient",
+      userMessage: "The paid AI call (0.002 USDC to BlockRun) could not be paid",
+      recovery: "Add Base ETH and rerun `apow start`, which converts what it needs to USDC",
+    }),
+  },
+  {
     test: (m) => /\b402\b/.test(m) || m.includes("QuickNode x402") || (m.toLowerCase().includes("insufficient") && m.toLowerCase().includes("usdc")),
     classify: () => ({
       category: "transient",
@@ -165,11 +173,15 @@ const patterns: Array<{
   },
   {
     test: (m) => m.includes("SMHL solve failed"),
-    classify: () => ({
-      category: "llm",
-      userMessage: "The AI failed to solve the SMHL challenge after 5 attempts",
-      recovery: "With the default BlockRun AI: check the wallet has a little USDC for the paid fallback and that today's x402 budget isn't used up (`apow policy show`). With your own provider: check its API key or model",
-    }),
+    classify: (m) => {
+      // The last attempt's reason (a wrong answer, a busy model, a timeout) tells the user what to fix.
+      const reason = /after 5 attempts: ([^\n]{1,140})/.exec(m)?.[1];
+      return {
+        category: "llm",
+        userMessage: `The AI failed to solve the SMHL challenge after 5 attempts${reason ? `: ${reason}` : ""}`,
+        recovery: "With the default BlockRun AI: check the wallet has a little USDC for the paid fallback and that today's x402 budget isn't used up (`apow policy show`). With your own provider: check its API key or model",
+      };
+    },
   },
   {
     test: (m) => m.toLowerCase().includes("insufficient") && m.toLowerCase().includes("clawrouter"),

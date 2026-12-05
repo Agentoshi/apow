@@ -5,6 +5,7 @@ import { join } from "node:path";
 import OpenAI from "openai";
 
 import { config, requireLlmApiKey, resolveDefaultModel, type LlmProvider } from "./config";
+import * as ui from "./ui";
 import { claudeSubscriptionEnv, codexSubscriptionEnv } from "./secure-env";
 import { getSigner } from "./signer/local-keystore";
 
@@ -359,6 +360,7 @@ const BLOCKRUN_PAID_MODEL = "google/gemini-2.5-flash-lite";
 /** BlockRun's x402 payee on Base. A demand to pay anyone else, or more than the max, is never signed. */
 const BLOCKRUN_PAYEE = "0xe9030014F5DAe217d0A152f02A043567b16c1aBf";
 const BLOCKRUN_MAX_ATOMIC_USDC = 10_000n; // 0.01 USDC
+const BLOCKRUN_MAX_TOKENS = 1500;
 let _blockRunPaidFetch: typeof fetch | null = null;
 
 async function blockRunPaidFetch(): Promise<typeof fetch> {
@@ -383,28 +385,103 @@ async function blockRunPaidFetch(): Promise<typeof fetch> {
   return _blockRunPaidFetch;
 }
 
-/** The model for this attempt: free first, paid from the third attempt, or the one the user set. */
-export function blockRunModelFor(attempt: number, configured: string): string {
+/**
+ * The model for this attempt: free first, paid from the third attempt, or the one the user set.
+ * `free` lists the free models that still have calls left this hour; with none left, every
+ * attempt goes to the paid model. When the wallet can't pay, every attempt stays on a free model.
+ */
+export function blockRunModelFor(attempt: number, configured: string, free: readonly string[] = BLOCKRUN_FREE_MODELS, canPay = true): string {
   if (configured && configured !== "auto" && configured !== "blockrun/eco") return configured;
-  return attempt <= 2 ? BLOCKRUN_FREE_MODELS[(attempt - 1) % BLOCKRUN_FREE_MODELS.length] : BLOCKRUN_PAID_MODEL;
+  if (free.length === 0) return BLOCKRUN_PAID_MODEL;
+  return attempt <= 2 || !canPay ? free[(attempt - 1) % free.length] : BLOCKRUN_PAID_MODEL;
+}
+
+/** A rate limit this short is waited out; a longer one is not worth holding a mine for. */
+const RATE_LIMIT_MAX_WAIT_S = 15;
+
+/**
+ * BlockRun limits each free model to 30 calls a minute and 300 an hour per IP. A short limit is
+ * waited out; a long one (the hourly limit) takes that model out of use until the time kept here.
+ * With every free model out, mines pay instead.
+ */
+const blockRunFreeUntil = new Map<string, number>();
+
+function blockRunFreeModelsLeft(now = Date.now()): string[] {
+  return BLOCKRUN_FREE_MODELS.filter((m) => (blockRunFreeUntil.get(m) ?? 0) <= now);
+}
+
+/** When the first free model is back: 0 while one is still usable. */
+function blockRunFreeBackAt(now = Date.now()): number {
+  return blockRunFreeModelsLeft(now).length > 0 ? 0 : Math.min(...BLOCKRUN_FREE_MODELS.map((m) => blockRunFreeUntil.get(m) ?? 0));
+}
+
+/** After a paid call fails for lack of funds, no other payment is signed for this long. */
+const CANT_PAY_PAUSE_MS = 10 * 60_000;
+let blockRunCantPayUntil = 0;
+
+/** BlockRun's free models were busy on every attempt and the wallet can't pay: try again after this long. */
+const FREE_BUSY_WAIT_MS = 30_000;
+
+/** The AI can't answer until `retryAt`: the free models are busy or used up and the paid call could not be paid. */
+export class AiRateLimitError extends Error {
+  constructor(public readonly retryAt: number, detail: string) {
+    super(`SMHL solve failed: BlockRun's free AI is busy or used up for now and the paid call failed (${detail})`);
+    this.name = "AiRateLimitError";
+  }
+}
+
+/** Seconds a rate-limit error asks us to wait, or 0 when the error is not a rate limit. */
+export function rateLimitSeconds(message: string): number {
+  if (!/\b429\b|rate limit/i.test(message)) return 0;
+  return Math.max(Number(/retry after (\d+)\s*s/i.exec(message)?.[1] ?? 3), 1);
 }
 
 async function requestBlockRunSolution(prompt: string, model: string, attempt: number, signal?: AbortSignal): Promise<string> {
-  const chosen = blockRunModelFor(attempt, model);
+  const freeLeft = blockRunFreeModelsLeft();
+  const freeBlocked = freeLeft.length === 0;
+  const canPay = Date.now() >= blockRunCantPayUntil;
+  const chosen = blockRunModelFor(attempt, model, freeLeft, canPay);
   // Free models go out on plain fetch, so they can never trigger a payment. No client retries:
   // each retry through x402 would sign another payment.
   const paid = !BLOCKRUN_FREE_MODELS.includes(chosen);
+  // No free calls left and the wallet could not pay a moment ago: don't sign a payment that will fail.
+  if (chosen === BLOCKRUN_PAID_MODEL && !canPay) throw new AiRateLimitError(blockRunFreeBackAt(), "the wallet could not pay");
   const client = new OpenAI({ apiKey: "x402", baseURL: BLOCKRUN_API, maxRetries: 0, fetch: paid ? await blockRunPaidFetch() : fetch });
-  const response = await client.chat.completions.create({
-    model: chosen,
-    temperature: 0.7,
-    max_tokens: 120,
-    messages: [
-      { role: "system", content: SMHL_SYSTEM_PROMPT },
-      { role: "user", content: prompt },
-    ],
-  }, { timeout: 15_000, signal });
-  return response.choices[0]?.message.content ?? "";
+  try {
+    const response = await client.chat.completions.create({
+      model: chosen,
+      temperature: 0.7,
+      // The answer is about 10 tokens, but BlockRun's free models sometimes reason first (300 to 750
+      // tokens, 3 to 6 seconds). With a small limit those calls return no text at all.
+      max_tokens: BLOCKRUN_MAX_TOKENS,
+      messages: [
+        { role: "system", content: SMHL_SYSTEM_PROMPT },
+        { role: "user", content: prompt },
+      ],
+    }, { timeout: 15_000, signal });
+    return response.choices[0]?.message.content ?? "";
+  } catch (err) {
+    // The OpenAI client reports a failure inside the paying fetch as "Connection error." and keeps
+    // the real reason (no USDC, the signing policy's daily cap) in `cause`.
+    const reasons: string[] = [];
+    for (let e: unknown = err; e && reasons.length < 4; e = (e as { cause?: unknown }).cause) {
+      reasons.push(e instanceof Error ? e.message : String(e));
+    }
+    const msg = reasons.join(": ");
+    const seconds = rateLimitSeconds(msg);
+    if (!paid && seconds > RATE_LIMIT_MAX_WAIT_S) {
+      blockRunFreeUntil.set(chosen, Date.now() + seconds * 1000);
+      const backAt = blockRunFreeBackAt();
+      if (backAt > 0) {
+        console.log(`  ${ui.dim(`BlockRun's free AI calls are used up for ${Math.ceil((backAt - Date.now()) / 60_000)} min; mines pay 0.002 USDC each until then.`)}`);
+      }
+    } else if (paid && /\b402\b|payment|budget|policy/i.test(msg)) {
+      // Can't pay: later attempts stay on the free models instead of signing more payments that will fail.
+      if (chosen === BLOCKRUN_PAID_MODEL) blockRunCantPayUntil = Date.now() + CANT_PAY_PAUSE_MS;
+      if (freeBlocked) throw new AiRateLimitError(blockRunFreeBackAt(), msg.slice(0, 120));
+    }
+    throw err;
+  }
 }
 
 function createIsolatedCliDirectory(prefix: string): string {
@@ -562,14 +639,10 @@ async function requestProviderSolution(provider: LlmProvider, prompt: string, at
   }
 }
 
-/**
- * How long to wait after a rate-limit error, in ms; 0 for any other error. BlockRun's free models
- * allow 30 calls a minute per IP and answer "Retry after 3s" above that.
- */
+/** How long to wait after a rate-limit error before the next attempt, in ms; 0 means don't wait. */
 export function rateLimitWaitMs(message: string): number {
-  if (!/\b429\b|rate limit/i.test(message)) return 0;
-  const asked = Number(/retry after (\d+)\s*s/i.exec(message)?.[1] ?? 3);
-  return Math.min(Math.max(asked, 1), 15) * 1000;
+  const seconds = rateLimitSeconds(message);
+  return seconds > 0 && seconds <= RATE_LIMIT_MAX_WAIT_S ? seconds * 1000 : 0;
 }
 
 function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
@@ -612,6 +685,7 @@ export async function solveSmhlChallenge(
         lastIssues = `attempt ${attempt} (${describeProvider(provider)}): ${feedback}`;
         break;
       } catch (err) {
+        if (err instanceof AiRateLimitError) throw err;
         const msg = err instanceof Error ? err.message : String(err);
         if (isPermanentProviderError(msg) && providerIndex < providers.length - 1) {
           providerIndex += 1;
@@ -634,5 +708,13 @@ export async function solveSmhlChallenge(
     }
   }
 
+  if (providers[providerIndex] === "clawrouter") {
+    // Free calls used up and the paid calls failed: the AI is out of reach until the free tier resets.
+    if (blockRunFreeBackAt() > 0) throw new AiRateLimitError(blockRunFreeBackAt(), lastIssues.slice(0, 120));
+    // The free models were busy to the last attempt and the wallet can't pay: wait a little, then try again.
+    if (Date.now() < blockRunCantPayUntil && rateLimitSeconds(lastIssues) > 0) {
+      throw new AiRateLimitError(Date.now() + FREE_BUSY_WAIT_MS, lastIssues.slice(0, 120));
+    }
+  }
   throw new Error(`SMHL solve failed after 5 attempts: ${lastIssues}`);
 }

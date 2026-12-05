@@ -2,8 +2,18 @@
 
 Newest first. One line per commit.
 
+## 2026-12-05
+
+- CLI 0.12.10 (not yet on npm): BlockRun AI calls allow 1,500 answer tokens instead of 120. Since 4 December both free models sometimes reason before answering (300 to 750 tokens), and with the small limit those calls returned no text, so about a quarter of mines failed with "empty response". Dropping one free model was tried and reverted: both models do it.
+
+## 2026-12-04
+
+- CLI 0.12.10 (not yet on npm): "The AI failed to solve the SMHL challenge after 5 attempts" now ends with the last attempt's reason.
+- CLI 0.12.10 (not yet on npm): when BlockRun's free models answer "Free model capacity exhausted" and the wallet can't pay, the miner keeps to the free models for all five attempts and then waits 30 seconds, instead of signing three payments that fail on every mine and exiting after ten failures. After a payment fails, no other is signed for 10 minutes. A failed AI payment is no longer reported as "QuickNode x402 credit purchase failed".
+
 ## 2026-12-03
 
+- CLI 0.12.10: BlockRun's hourly free limit (300 calls per free model per IP, two models) is handled per model: the miner pays 0.002 USDC per mine while the limit lasts, and a wallet that can't pay waits for the reset instead of failing and exiting. 0.12.9 waited 15 seconds twice per mine in that case. Skill and docs state the free limit.
 - CLI 0.12.9: an AI failure after a finished grind is reported and retried with a pause instead of being mistaken for a changed challenge and retried at once without end (0.12.6 does this and can lock a machine out of BlockRun's free tier, 30 calls a minute per IP); a rate-limited AI call waits the seconds the provider asks before the next attempt.
 - Final docs pass after an independent audit: the /mine page gives each assistant the right prompt (cloud-only assistants are told there is no supported method yet), adds ChatGPT dots and Claude Duet, fixes dead guide links and drops the "awaits npm publication" line; the skill warns Advanced Mode users to pick their existing wallet and to resume with `start`, not `start --easy`; the assistants guide leads with Easy Mode on the user's own computer; README and verify-apow corrections (`npx apow-cli`, the 12.50 USDC breakdown, the 0.1 USDC Circle Gateway deposit, renounce order, repo paths). CLI error text no longer asks for a USDC deposit and the retired proxy-port error is gone (ships with the next CLI release).
 - Skill: a method table for every kind of agent (own computer, connected computer, cloud-only assistant, Advanced Mode), how to keep the runner alive and stop it, and an Advanced Mode section (own RPC, AI or GPU; a slow AI loses blocks). CLI help and wizard wording match AI on every mine and CPU grinding (ships with the next CLI release).

@@ -15,7 +15,7 @@ Live code for every APoW product. Public and MIT-licensed: github.com/Agentoshi/
 | `apps/mini` | Cloud Mining Agent console: Vite + React UI, Hono Worker, D1 | Worker + D1 `apow-mini`; not production-ready (README "Still Required") |
 | `apps/dashboard` | Read-only mining dashboard, Next.js static export | Cloudflare Pages `apow-dashboard` |
 | `apps/pool` | Mining-pool seller agent on Virtuals ACP (Node) | Long-running; never start it here (real seller key, funded fleet) |
-| `packages/cli` | `apow-cli` (0.12.9): miner, wallet flows, grinders, canonical `skill.md` | npm |
+| `packages/cli` | `apow-cli` (0.12.10): miner, wallet flows, grinders, canonical `skill.md` | npm |
 | `packages/core` | Solidity contracts (Foundry) and protocol docs | Contracts are deployed and immutable |
 | `packages/grind` | GrindProxy: x402 Worker `grind-proxy` at grind.apow.io, RunPod CUDA image in `gpu/` | Worker + D1 `apow-grind-economics`, cron every minute |
 

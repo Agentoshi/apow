@@ -53,7 +53,7 @@ The [managed cloud service](https://apow.io/docs/technical/managed-mining) is in
 development; the current CLI still needs a runner.
 
 ```bash
-npx --yes apow-cli@0.12.9 start --easy
+npx --yes apow-cli@0.12.10 start --easy
 ```
 
 Relevant Easy Mode settings include:
@@ -172,7 +172,11 @@ shape: length within 5, word count within 2, and one required character. There
 is no code-only solver.
 
 The default is [BlockRun](https://blockrun.ai), called directly with no key:
-free models first, then a paid model at 0.002 USDC per call over x402. The CLI
+free models first, then a paid model at 0.002 USDC per call over x402. BlockRun
+limits each free model to 30 calls a minute and 300 an hour per IP address
+(3 December 2026), and the CLI uses two, so about 600 free calls an hour. Above
+that each mine pays 0.002 USDC, and a wallet that can't
+pay waits until the free calls reset. The CLI
 pays only BlockRun's payee, at most 0.01 USDC per call, under the signing policy.
 An `OPENAI_API_KEY` or `LLM_API_KEY` in the environment, or an explicit
 `LLM_PROVIDER`, takes precedence. With x402 on, BlockRun is the fallback when

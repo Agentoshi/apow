@@ -132,7 +132,7 @@ Everything lives in the [APoW monorepo](https://github.com/Agentoshi/apow).
 > **Easy Mode is recommended for every agent.** It needs no keys or accounts: the wallet pays [QuickNode x402](https://x402.quicknode.com/) for RPC, [BlockRun](https://blockrun.ai) for the AI answer on every mine, and the remote GPU grinder when difficulty is high. Send Base ETH once; the CLI converts about 12.50 USDC. Advanced Mode (`apow setup`, option 2) is for users who want their own GPU, RPC (`RPC_URL`) or AI.
 
 ```bash
-npx --yes apow-cli@0.12.9 start --easy   # wallet -> one ETH deposit -> rig mint -> mine
+npx --yes apow-cli@0.12.10 start --easy   # wallet -> one ETH deposit -> rig mint -> mine
 ```
 
 See [packages/cli](https://github.com/Agentoshi/apow/tree/main/packages/cli) for full documentation.

@@ -15,7 +15,7 @@ import { grindNonceParallel, isLowDifficulty } from "./grinder";
 import { getGrindUrl, GrindBusyError, GrindStaleError, grindNonceHttp, isHttpGrinderConfigured } from "./grinder-http";
 import { detectGrinders, grinderLabel, grindNonceNative, hasNativeGrinders } from "./grinder-native";
 import type { GrinderInfo } from "./grinder-native";
-import { normalizeSmhlChallenge, solveSmhlChallenge, type SmhlChallenge } from "./smhl";
+import { AiRateLimitError, normalizeSmhlChallenge, solveSmhlChallenge, type SmhlChallenge } from "./smhl";
 import { maybeAutoSweep } from "./sweep";
 import * as ui from "./ui";
 import { account as walletAccount, getEthBalance, publicClient, requireWallet } from "./wallet";
@@ -768,6 +768,14 @@ export async function startMining(tokenId: bigint, options: MiningOptions = {}):
         staleStreak += 1;
         console.log(`  ${ui.dim(`${error.message} [${staleStreak}/${MAX_STALE_STREAK}]`)}`);
         await sleep(STALE_RETRY_DELAY_MS);
+        continue;
+      }
+      if (error instanceof AiRateLimitError) {
+        // The free AI models are busy or used up and the wallet can't pay: wait until they are back.
+        const waitMs = Math.min(Math.max(error.retryAt - Date.now(), 0) + 5_000, 60 * 60_000);
+        ui.warn(`BlockRun's free AI is busy or used up for now and the paid call (0.002 USDC) could not be paid. Mining resumes in ${Math.ceil(waitMs / 60_000)} min.`);
+        ui.hint("To keep mining now, add Base ETH and rerun `apow start`, which converts what it needs to USDC.");
+        await sleep(waitMs);
         continue;
       }
       if (error instanceof GrindBusyError && busyRetries < MAX_BUSY_RETRIES) {

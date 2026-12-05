@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { errorText, redactUrls } from "./errors";
+import { classifyError, errorText, redactUrls } from "./errors";
 
 test("redactUrls strips keyed paths but keeps the host", () => {
   const input = "URL: https://multi-foo-bar.base-mainnet.quiknode.pro/EXAMPLE_TOKEN/ failed";
@@ -23,4 +23,15 @@ test("errorText redacts viem-style multi-line error messages", () => {
   const text = errorText(err);
   assert.ok(text.includes("https://base-mainnet.example.com/…"));
   assert.ok(!text.includes("abc123"));
+});
+
+test("a failed AI payment is not reported as a QuickNode RPC problem", () => {
+  const failed = classifyError(new Error('SMHL solve failed after 5 attempts: attempt 5 (BlockRun): 402 "Payment verification failed"'));
+  assert.match(failed.userMessage, /paid AI call/);
+  assert.match(classifyError(new Error("QuickNode x402 HTTP 402: Payment Required")).userMessage, /QuickNode/);
+});
+
+test("a failed AI solve says why the last attempt failed", () => {
+  const failed = classifyError(new Error("SMHL solve failed after 5 attempts: attempt 5 (BlockRun): expected 7 words, got 6"));
+  assert.equal(failed.userMessage, "The AI failed to solve the SMHL challenge after 5 attempts: attempt 5 (BlockRun): expected 7 words, got 6");
 });
